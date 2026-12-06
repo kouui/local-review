@@ -37,7 +37,7 @@
    - 所有 review 讨论串都已解决，没有新评论；
    - 本地完整测试通过。
 
-   然后：merge commit 合并 → 开发分支用 `--force-with-lease` 重置到 `origin/main` → 勾掉子 issue 的交付标准和父 issue 里的这一项 → 删掉用不上的提醒 → 开始下一阶段。
+   然后：merge commit 合并（带上 head sha，确认返回 `merged: true`）→ 确认本地开发分支的提交都已进 `origin/main`、没有未提交的改动 → 开发分支用 `--force-with-lease` 重置到 `origin/main` → 勾掉子 issue 的交付标准和父 issue 里的这一项 → 删掉用不上的提醒 → 开始下一阶段。
 
 满足条件后可以自己合并、清理分支、进入下一步，不需要再问。
 
@@ -114,9 +114,13 @@ gh api "repos/kouui/local-review/commits/<sha>/check-runs?filter=all&per_page=10
 gh api "repos/kouui/local-review/commits/<sha>/check-runs?filter=all&per_page=100&page=1" \
   --jq '.check_runs[] | select(.status != "completed" or .conclusion != "success") | "\(.name) \(.status) \(.conclusion)"'
 
-# 合并并重置开发分支
-gh api -X PUT repos/kouui/local-review/pulls/<N>/merge -f merge_method=merge
-git fetch origin main && git reset --hard origin/main && git push --force-with-lease origin <分支>
+# 合并并重置开发分支：用 && 串起来，任何一步失败都不往下走。
+# sha 让 GitHub 在 head 变了时拒绝合并；merged 不是 true 就不重置；
+# 本地 HEAD 不在 origin/main 里（有没合并的提交）或有未提交的改动时也不重置
+gh api -X PUT repos/kouui/local-review/pulls/<N>/merge -f merge_method=merge -f sha=<head sha> --jq .merged | grep -qx true \
+  && git fetch origin main \
+  && git merge-base --is-ancestor HEAD origin/main && git diff --quiet HEAD \
+  && git reset --hard origin/main && git push --force-with-lease origin <分支>
 ```
 
 CI 失败时的日志：失败的 e2e 会在 CI 日志里打印 `web/test-results/*/error-context.md`（在这个环境里无法下载 artifact）。
