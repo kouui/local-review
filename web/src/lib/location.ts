@@ -79,7 +79,9 @@ function placeSelector(p: Place) {
     case 'file':
       return { type: 'file' };
     case 'element':
-      return { type: 'html-element', css: p.css };
+      // What was picked goes along: the server finds the element with that tag and text in the
+      // source (the page's scripts, or an edit since, may have put another at its path).
+      return { type: 'html-element', css: p.css, tag: p.tag, text: p.text ?? '', picked: true };
     case 'text':
       // Text of the rendered page: the server quotes its source.
       return { type: 'text-quote', ...p.quote, rendered: true };

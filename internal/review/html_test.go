@@ -107,3 +107,34 @@ func TestCommentsOnARenderedPage(t *testing.T) {
 		}
 	}
 }
+
+// An element picked on the rendered page comes with its tag and text: the comment goes on the
+// element of the source that has them, not on whatever its path leads to there (the page's
+// scripts may have put another element before it); one the source doesn't have is refused.
+func TestCommentOnAPickedElement(t *testing.T) {
+	f := setup(t)
+	f.Write("site/index.html", page)
+	pick := func(css, tag, text string) Data {
+		return at("x", "site/index.html", "", map[string]any{"type": "html-element", "css": css, "tag": tag, "text": text, "picked": true})
+	}
+	// A script put a paragraph first: on the page, "Enter the bill below." is the third.
+	c := f.add(pick("body > p:nth-of-type(3)", "p", "Enter the bill below."))
+	eq(t, c.Selector.Element.CSS, "body > p:nth-of-type(2)")
+	eq(t, c.Selector.Element.Text, "Enter the bill below.")
+	// The file changed while the form was open: the paragraph moved down.
+	f.Write("site/index.html", strings.Replace(page, "  <p class", "  <p>New.</p>\n  <p class", 1))
+	c = f.add(pick("body > p.lead", "p", "Works out tips & splits bills."))
+	eq(t, c.Selector.Element.CSS, "body > p.lead")
+	c = f.add(pick("body > p:nth-of-type(2)", "p", "Enter the bill below."))
+	eq(t, c.Selector.Element.CSS, "body > p:nth-of-type(3)")
+	// Made, or changed, by a script: refused, and the error says why.
+	for _, bad := range []Data{
+		pick("body > p:nth-of-type(1)", "p", "Added by the page's script."),
+		pick("body > p:nth-of-type(3)", "p", "Enter the bill below, as the script says it."),
+	} {
+		_, err := f.repo.AddComment(bad)
+		if err == nil || !strings.Contains(err.Error(), "not in the file as written") || !strings.Contains(err.Error(), "page JS off") {
+			t.Fatalf("%v: %v", bad, err)
+		}
+	}
+}

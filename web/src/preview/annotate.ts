@@ -184,19 +184,33 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
     }
   }
 
-  // An element's text, as the server's fingerprint has it (internal/anchor): its text nodes put
-  // together, leaving out what the page doesn't show, then each run of whitespace as one space.
+  // An element's text, as the server's fingerprint has it (anchor.fingerprint): its text nodes put
+  // together, leaving out what the page doesn't show, then each run of whitespace as one space and
+  // none at either end, cut to its first 80 code points with nothing added. Without text, its
+  // first descriptive attribute, read the same way. Whitespace is Go's unicode.IsSpace, which is
+  // not quite \s (that has U+FEFF and lacks U+0085). The server finds the picked element in the
+  // source by this text, so the two must agree.
+  const SPACES = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/;
+  const FINGERPRINT_LEN = 80;
+  const DESCRIBED_BY = ['alt', 'title', 'aria-label', 'src', 'href', 'placeholder', 'value', 'name'];
+  const words = (s: string) => s.split(SPACES).filter(Boolean).join(' ');
+  const cut = (s: string) => Array.from(s).slice(0, FINGERPRINT_LEN).join('');
   const fingerprint = (el: Element) => {
     let raw = '';
     const walk = (n: Node) => {
       for (const c of n.childNodes) {
         if (c.nodeType === Node.TEXT_NODE) raw += (c as Text).data;
-        else if (c instanceof Element && !UNSHOWN.has(c.localName)) walk(c);
+        else if (c instanceof Element && !UNSHOWN.has(c.localName) && c !== layerHost) walk(c);
       }
     };
     walk(el);
-    const t = raw.split(/\s+/).filter(Boolean).join(' ');
-    return t.length > 80 ? `${t.slice(0, 80)}…` : t;
+    const text = words(raw);
+    if (text) return cut(text);
+    for (const k of DESCRIBED_BY) {
+      const v = words(el.getAttribute(k) ?? '');
+      if (v) return cut(v);
+    }
+    return '';
   };
 
   function pickElement(el: Element) {

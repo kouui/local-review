@@ -500,3 +500,66 @@ test('the preview server refuses paths that leave the worktree', async () => {
     rmSync(outside, { force: true });
   }
 });
+
+test('a picked element is saved on the element the page showed, or refused when the file lacks it', async ({ page }) => {
+  // The page's script puts a paragraph first in the section, so the paths the page shows are not
+  // the source's. The last paragraph's text is long, with whitespace JS's \s and Go read apart.
+  const MOVING = 'site/moving.html';
+  const LONG = `Long\u00a0text\u0085that\ufeffwraps ${'and goes on '.repeat(10)}`;
+  const moving = (extra = '') => '<!doctype html>\n<html><head><meta charset="utf-8"></head><body><main>\n<h1>Moving</h1>\n<section>\n'
+    + `${extra}<p>Keep the receipt.</p>\n<p>Tip what you like.</p>\n<p>${LONG}</p>\n</section>\n</main>\n`
+    + "<script>document.querySelector('main > section').prepend(Object.assign(document.createElement('p'), "
+    + "{ textContent: 'Added by the page script.' }));</script>\n</body></html>\n";
+  writeFileSync(join(env.repo, MOVING), moving());
+  const frame = page.frameLocator('[data-testid=preview-frame]');
+  const paras = frame.locator('main > section > p');
+  const form = page.getByTestId('preview-cards').getByTestId('comment-form');
+  const stored = async (id: string) => {
+    const { comments } = await api<{ comments: { id: string; selector: { css: string; text: string } }[] }>('/api/comments');
+    return comments.find((c) => c.id === id)?.selector;
+  };
+  try {
+    await open(page);
+    await page.getByRole('button', { name: '快照', exact: true }).click();
+    await settled(page);
+    await page.locator(`aside [data-path="${MOVING}"]`).click();
+    await expect(paras.first()).toHaveText('Added by the page script.');
+    await page.getByTestId('pick-element').click();
+
+    // With the page's scripts: "Keep the receipt." is the second paragraph on the page, the
+    // first in the file.
+    await paras.nth(1).click();
+    await expect(form.getByTestId('form-where')).toHaveText('元素 body > main > section > p:nth-of-type(2) "Keep the receipt."');
+    const keep = await addComment(page, 'Which receipt?');
+    expect(await stored(keep)).toMatchObject({ css: 'body > main > section > p:nth-of-type(1)', text: 'Keep the receipt.' });
+
+    // The paragraph the script made isn't in the file: refused, not put on what its path leads to.
+    await paras.first().click();
+    await form.locator('textarea').fill('Where does this come from?');
+    await form.getByRole('button', { name: '添加 review 评论' }).click();
+    await expect(form.locator('.err')).toContainText('not in the file as written');
+    await expect(form.locator('.err')).toContainText('page JS off');
+    await form.getByRole('button', { name: '取消' }).click();
+    expect(cli(['list'])).not.toContain('Where does this come from?');
+
+    // Without the page's scripts, a pick always matches the file, long text and odd spaces too.
+    await page.getByTestId('page-js').uncheck();
+    await expect(page.getByTestId('preview-frame')).toHaveAttribute('src', /\/nojs\/site\/moving\.html$/);
+    await expect(paras.first()).toHaveText('Keep the receipt.');
+    await expect(page.getByTestId('pick-element')).toHaveClass(/\bon\b/);
+    await paras.nth(2).click();
+    const long = await addComment(page, 'Too long');
+    expect(await stored(long)).toMatchObject({ css: 'body > main > section > p:nth-of-type(3)' });
+    expect((await stored(long))!.text).toMatch(/^Long text that\ufeffwraps and goes on /);
+
+    // The file changes while the form is open: the comment goes where the picked paragraph is now.
+    await paras.nth(1).click();
+    await expect(form.getByTestId('form-where')).toHaveText('元素 body > main > section > p:nth-of-type(2) "Tip what you like."');
+    writeFileSync(join(env.repo, MOVING), moving('<p>A new first paragraph.</p>\n'));
+    const tip = await addComment(page, 'How much?');
+    expect(await stored(tip)).toMatchObject({ css: 'body > main > section > p:nth-of-type(3)', text: 'Tip what you like.' });
+  } finally {
+    rmSync(join(env.repo, MOVING), { force: true });
+    await page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(':snapJS')).forEach((k) => localStorage.removeItem(k)));
+  }
+});

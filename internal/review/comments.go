@@ -129,6 +129,9 @@ func (r *Repo) linesSelector(t *Target, branch string, start, line int) (*anchor
 //	                                                  as the rendered page shows it)
 //	          {type: "html-element", css}  (an element of an HTML file, by a CSS path as the
 //	                                       preview makes it; see anchor.ElementAt)
+//	          {type: "html-element", css, tag, text, picked: true}  (an element picked on the
+//	                                       rendered page, found in the file by its tag and
+//	                                       text; see anchor.ElementPicked)
 //	          {type: "html-element", css, tag, text, fallback?}  (a stored element, found as
 //	                                       the file is now; see anchor.ElementNow)
 //
@@ -254,7 +257,14 @@ func (r *Repo) locationV2(data Data, branch string) (Location, error) {
 			return Location{}, err
 		}
 		var e *anchor.Element
-		if tag, _ := sd["tag"].(string); tag != "" {
+		tag, _ := sd["tag"].(string)
+		switch {
+		case tag != "" && Truthy(sd["picked"]):
+			// Picked on the rendered page: the element with what the page showed, wherever the
+			// page's scripts or an edit since have put it.
+			text, _ := sd["text"].(string)
+			e, err = anchor.ElementPicked(c.Text, css, tag, text)
+		case tag != "":
 			// A selector made from an existing one (a chat reference turned into a comment): find
 			// its element as the file is now, as its comment would; another element may have its
 			// old path.
@@ -270,7 +280,7 @@ func (r *Repo) locationV2(data Data, branch string) (Location, error) {
 				}
 			}
 			e, err = anchor.ElementNow(c.Text, stored)
-		} else {
+		default:
 			e, err = anchor.ElementAt(c.Text, css)
 		}
 		if err != nil {

@@ -51,7 +51,7 @@ Comment in the Snapshot view as in the diff: hover a line and click **+**, drag 
 
 - **Pick element**: the element under the mouse is outlined; click one to comment on it, and step to its **parent** or **child** before you add the comment. **Select text**: select some text on the page and click the **Comment** button that appears. Both go through the same draft → Submit flow (or **Ask in chat**).
 - Comments are drawn on the page with their number; click a card to scroll to its place on the page, or a number on the page to find its card. In **Source**, the same threads are shown, an element's under the lines of the element.
-- **Page JS** (on by default) runs the page's own scripts; turned off, a CSP lets only the annotation script run.
+- **Page JS** (on by default) runs the page's own scripts; turned off, a CSP lets only the annotation script run. A picked element is saved on the element of the file with its tag and text, wherever the page's scripts (or an edit since) have put it; one the file doesn't have as written (a script made it or changed its text) is refused: pick it again with Page JS off.
 - An older revision's page is a read-only preview.
 
 The page comes from a second server on another loopback port (its own origin), which serves only the worktree's files (or a commit's) with their real types, so a page's CSS, images and scripts load by relative path. It has no API, refuses paths and symlinks that leave the worktree, and doesn't serve git-ignored files or `.git`; the review server sends no CORS headers, so the page can't reach the review API. The UI and the page's annotation script talk with `postMessage`, each checking the other's origin.

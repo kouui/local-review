@@ -550,9 +550,12 @@ func (p *page) query(css string) *html.Node {
 	return cur[0]
 }
 
-// fingerprint is an element's text as the page shows it, with runs of whitespace as one space,
-// cut to FingerprintLen characters (the annotation script's rule too). An element without text (an image, say) is known by its
-// first descriptive attribute instead.
+// fingerprint is an element's text as the page shows it, with each run of whitespace as one space
+// and none at either end, cut to its first FingerprintLen characters (code points, with nothing
+// added where it is cut). Whitespace is what unicode.IsSpace says it is. An element without text
+// (an image, say) is known by its first descriptive attribute instead, read the same way. The
+// annotation script makes a picked element's fingerprint by the same rules (fingerprint in
+// web/src/preview/annotate.ts), so a page shown without its scripts gives the server's.
 func (p *page) fingerprint(e *html.Node) string {
 	if fp, ok := p.fps[e]; ok {
 		return fp
@@ -649,6 +652,21 @@ func ElementNow(src string, e *Element) (*Element, error) {
 		return nil, fmt.Errorf("the element at %s is no longer in the file", e.CSS)
 	}
 	return p.element(n), nil
+}
+
+// ElementPicked finds an element picked on the rendered page (its CSS path, tag and text, as the
+// annotation script reads them) in the page's source, by what it is rather than only where: the
+// element at its path while that has its tag and text; else the element with its tag and text
+// (the one whose path is most like it, when there are several). The page's scripts may have put
+// elements before it, or the file may have changed since it was picked, so the path alone could
+// lead to another element. An element that isn't in the source as the page showed it (a script
+// made it, or changed its text) is refused.
+func ElementPicked(src, css, tag, text string) (*Element, error) {
+	e, err := ElementNow(src, &Element{CSS: css, Tag: tag, Text: text})
+	if err != nil {
+		return nil, fmt.Errorf("the picked element (<%s> at %s) is not in the file as written: the page's scripts may have made or changed it, or the file changed; turn page JS off and pick it again", tag, css)
+	}
+	return e, nil
 }
 
 // element is the selector of an element of the page.

@@ -169,6 +169,68 @@ func TestFingerprintIsTheTextAsShown(t *testing.T) {
 	}
 }
 
+// The fingerprint's rules, which the annotation script follows too (so that a picked element is
+// found in the source by its text): whitespace is unicode.IsSpace's (U+00A0 and U+0085 are
+// spaces, U+FEFF is not), and the text is cut to 80 code points with nothing added.
+func TestFingerprintRules(t *testing.T) {
+	long := strings.Repeat("é", 70) + " " + strings.Repeat("x", 30)
+	src := "<p>a\u00a0\u00a0b\u0085c\u3000d</p><p>a\ufeffb</p><p>\n  " + long + "  </p><p>" + strings.Repeat("y", 79) + "  z</p>" +
+		`<img alt="  the   logo "><p></p>`
+	for css, want := range map[string]string{
+		"body > p:nth-of-type(1)": "a b c d",
+		"body > p:nth-of-type(2)": "a\ufeffb",
+		"body > p:nth-of-type(3)": strings.Repeat("é", 70) + " " + strings.Repeat("x", 9),
+		// Cut right after a space: the space stays (the script cuts the same text the same way).
+		"body > p:nth-of-type(4)": strings.Repeat("y", 79) + " ",
+		"body > img":              "the logo",
+		"body > p:nth-of-type(5)": "",
+	} {
+		if e := mustElement(t, src, css); e.Text != want {
+			t.Errorf("%s: %q, want %q", css, e.Text, want)
+		}
+	}
+}
+
+// A picked element is found by what the page showed: its path may lead elsewhere in the source
+// (a script put a paragraph before it, or the file changed since it was picked).
+func TestElementPicked(t *testing.T) {
+	src := "<!doctype html><html><body><main>\n<p>First.</p>\n<p>Second.</p>\n<p>" + strings.Repeat("Long text ", 12) + "</p>\n</main></body></html>\n"
+	long := strings.Repeat("Long text ", 8)
+	for _, c := range []struct{ css, tag, text, want string }{
+		{"body > main > p:nth-of-type(1)", "p", "First.", "body > main > p:nth-of-type(1)"},
+		// The page's script put a paragraph first: the path leads to "First.", the text to "Second.".
+		{"body > main > p:nth-of-type(3)", "p", "Second.", "body > main > p:nth-of-type(2)"},
+		{"body > main > p:nth-of-type(2)", "p", "First.", "body > main > p:nth-of-type(1)"},
+		// A long text, as the script cuts it.
+		{"body > main > p:nth-of-type(4)", "p", long, "body > main > p:nth-of-type(3)"},
+		{"body > main", "main", "First. Second. " + long[:65], "body > main"},
+	} {
+		e, err := ElementPicked(src, c.css, c.tag, c.text)
+		if err != nil {
+			t.Errorf("%s %q: %v", c.css, c.text, err)
+			continue
+		}
+		if e.CSS != c.want {
+			t.Errorf("%s %q: at %s, want %s", c.css, c.text, e.CSS, c.want)
+		}
+	}
+	// What the source doesn't have (a script made it, or changed its text) is refused, not put on
+	// the element at its path.
+	for _, c := range []struct{ css, tag, text string }{
+		{"body > main > p:nth-of-type(1)", "p", "Made by a script."},
+		{"body > main > p:nth-of-type(1)", "div", "First."},
+		{"body > main > p:nth-of-type(2)", "p", "Second, as the script changed it."},
+		// The old rule's ellipsis isn't in the page's text.
+		{"body > main > p:nth-of-type(3)", "p", long[:79] + "…"},
+	} {
+		if e, err := ElementPicked(src, c.css, c.tag, c.text); err == nil {
+			t.Errorf("%s %q: found %s", c.css, c.text, e.CSS)
+		} else if !strings.Contains(err.Error(), "not in the file as written") {
+			t.Errorf("%s %q: %v", c.css, c.text, err)
+		}
+	}
+}
+
 func TestElementSpansTheSource(t *testing.T) {
 	src := "<ul>\n<li>one\n<li>two\n</ul>\n<p>a<br>b\n<div>x</div>"
 	p := parsePage(src)

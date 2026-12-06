@@ -108,6 +108,9 @@ describe('locations', () => {
     expect(placeRequest({ path: 'a', rev: 'worktree', side: 'new', kind: 'lines', line: 7, start_line: 7 }).selector).toEqual({ type: 'lines', line: 7 });
     expect(placeRequest({ path: 'p.png', rev: 'abc', side: null, kind: 'file' })).toEqual({
       target: { path: 'p.png', rev: 'abc', side: null }, selector: { type: 'file' } });
+    // A picked element goes with what was picked: the server finds it in the source by that.
+    expect(placeRequest({ path: 'i.html', rev: 'worktree', side: null, kind: 'element', css: 'body > p:nth-of-type(2)', tag: 'p', text: 'Hi' }).selector)
+      .toEqual({ type: 'html-element', css: 'body > p:nth-of-type(2)', tag: 'p', text: 'Hi', picked: true });
   });
 
   it('make a comment where a reference is now', () => {
