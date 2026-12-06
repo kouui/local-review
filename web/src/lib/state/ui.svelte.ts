@@ -41,7 +41,7 @@ export class UiStore {
   chatOpen = $state(false);
   chatSeen = $state(0);
   banner = $state.raw<Banner>(null);
-  /** Open comment forms, by file path. */
+  /** Open comment forms, by formKey(file path). */
   forms = $state<Record<string, CommentForm[]>>({});
   /** The range being dragged out with the mouse. */
   drag = $state.raw<Range | null>(null);
@@ -114,23 +114,25 @@ export class UiStore {
 
   /** The file's forms opened in this view; those of other views wait until it's shown again. */
   formsFor(file: string, view: string): CommentForm[] {
-    return (this.forms[file] ?? []).filter((f) => f.view === view);
+    return (this.forms[formKey(file)] ?? []).filter((f) => f.view === view);
   }
 
   /** Opens a form (or focuses the one already there). Untouched forms in the file are replaced. */
   openForm(file: string, slot: string, target: Target, view: string, branch: string | null): CommentForm {
-    const list = (this.forms[file] ??= []);
+    const key = formKey(file);
+    const list = (this.forms[key] ??= []);
     const existing = list.find((f) => f.view === view && f.slot === slot && sameTarget(f.target, target));
     if (existing) return existing;
     const kept = list.filter((f) => f.text.trim());
     kept.push({ slot, view, branch, target, text: '', error: '' });
-    this.forms[file] = kept;
+    this.forms[key] = kept;
     return kept[kept.length - 1];
   }
 
   closeForm(file: string, form: CommentForm) {
-    const list = this.forms[file];
-    if (list) this.forms[file] = list.filter((f) => f !== form);
+    const key = formKey(file);
+    const list = this.forms[key];
+    if (list) this.forms[key] = list.filter((f) => f !== form);
   }
 
   clearForms() {
@@ -142,6 +144,14 @@ export class UiStore {
     if (this.flashTimer) clearTimeout(this.flashTimer);
     this.flashTimer = setTimeout(() => (this.flash = null), 2000);
   }
+}
+
+/**
+ * The key of a file's forms. A bare path can name an inherited property of the backing object
+ * (a root-level file called `constructor` or `toString`), which reads back as a function.
+ */
+function formKey(file: string): string {
+  return `f:${file}`;
 }
 
 function sameTarget(a: Target, b: Target) {
