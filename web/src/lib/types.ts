@@ -210,7 +210,7 @@ export interface AnchorAt extends Annotation {
   /** The CSS path of its element now. */
   element?: string;
   /** The page's text it is about (a quote, or an element found only by its text). */
-  text?: { exact: string; prefix: string; suffix: string };
+  text?: Quote;
 }
 
 /** The comments about one file's content (see /api/anchors), each placed in it. */
@@ -246,5 +246,6 @@ export interface Place {
   css?: string;
   tag?: string;
   text?: string;
-  quote?: { exact: string; prefix: string; suffix: string };
+  /** position: where the text starts in the page's text, in code points (it tells repeats apart). */
+  quote?: { exact: string; prefix: string; suffix: string; position: number };
 }

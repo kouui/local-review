@@ -315,6 +315,51 @@ test('an older revision is a read-only preview', async ({ page }) => {
   await expect(mark(frame, ids[0])).toBeVisible();
 });
 
+test('repeated text with the same surroundings is told apart by where it is', async ({ page }) => {
+  // "five" four times; the second and third have the same 32 characters on either side.
+  const X = 'one two three four five six seven eight nine ten ';
+  const TWICE = 'site/twice.html';
+  const head = '<!doctype html>\n<html><body><p id="rep">';
+  writeFileSync(join(env.repo, TWICE), `${head}${X.repeat(4)}</p></body></html>\n`);
+  try {
+    await open(page);
+    await page.getByRole('button', { name: '快照', exact: true }).click();
+    await page.locator(`aside [data-path="${TWICE}"]`).click();
+    const frame = page.frameLocator('[data-testid=preview-frame]');
+    await expect(frame.locator('#rep')).toBeVisible();
+    await page.getByTestId('pick-text').click();
+    const third = 2 * X.length + X.indexOf('five');
+    await frame.locator('#rep').evaluate((p, at) => {
+      const r = document.createRange();
+      r.setStart(p.firstChild!, at);
+      r.setEnd(p.firstChild!, at + 4);
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(r);
+      p.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    }, third);
+    await frame.locator('local-review-layer button[data-comment]').click();
+    const id = await addComment(page, 'Which five?');
+    // Stored at the third, in the source.
+    const { comments } = await api<{ comments: { id: string; selector: { exact: string; position: number } }[] }>('/api/comments');
+    expect(comments.find((c) => c.id === id)?.selector).toMatchObject({ exact: 'five', position: head.length + third });
+    // And drawn on the third.
+    const want = await frame.locator('#rep').evaluate((p, at) => {
+      const r = document.createRange();
+      r.setStart(p.firstChild!, at);
+      r.setEnd(p.firstChild!, at + 4);
+      const b = r.getClientRects()[0];
+      return { x: b.x, y: b.y };
+    }, third);
+    const f = (await page.getByTestId('preview-frame').boundingBox())!;
+    await expect.poll(async () => {
+      const b = await mark(frame, id).boundingBox();
+      return !!b && Math.abs(b.x - (f.x + want.x)) < 2 && Math.abs(b.y - (f.y + want.y)) < 2;
+    }).toBe(true);
+  } finally {
+    rmSync(join(env.repo, TWICE), { force: true });
+  }
+});
+
 test('the preview origin serves files only, and cannot use the review API', async ({ page }) => {
   const frame = await preview(page);
   for (const p of ['/api/meta', '/api/comments', '/w/tipcalc/api/meta', '/tipcalc/api/comments', '/tipcalc/worktree/js/api/comments']) {

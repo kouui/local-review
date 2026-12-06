@@ -38,7 +38,7 @@
   const marks = $derived(items.flatMap(({ c, at }, k): Mark[] => {
     const m = { id: c.id, n: k + 1, label: t('preview.badge', { n: k + 1 }), draft: c.status === 'draft' };
     if (at.element) return [{ ...m, css: at.element }];
-    if (at.text) return [{ ...m, text: { exact: at.text.exact, prefix: at.text.prefix, suffix: at.text.suffix } }];
+    if (at.text) return [{ ...m, text: { exact: at.text.exact, prefix: at.text.prefix, suffix: at.text.suffix, position: at.text.position } }];
     return [];
   }));
   const pickForm = $derived(forms.find((f) => f.slot === 'preview'));
@@ -106,7 +106,7 @@
     if (readOnly || !rev) return;
     const place: Place = p.kind === 'element'
       ? { path, rev, side: null, kind: 'element', css: p.css, tag: p.tag, text: p.text }
-      : { path, rev, side: null, kind: 'text', quote: { exact: p.exact, prefix: p.prefix, suffix: p.suffix } };
+      : { path, rev, side: null, kind: 'text', quote: { exact: p.exact, prefix: p.prefix, suffix: p.suffix, position: p.position } };
     // One pick at a time: picking again moves the open form (and what is typed in it).
     if (pickForm) pickForm.target = place;
     else ui.openForm(path, 'preview', place, snap.viewKey, null);

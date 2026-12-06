@@ -91,14 +91,31 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
     return n;
   };
 
-  /** The range of a piece of the page's text: the occurrence whose surroundings agree best. */
+  /** How many code points a string has (the server counts positions in code points). */
+  const codePoints = (s: string) => {
+    let n = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c < 0xdc00 || c > 0xdfff) n++;
+    }
+    return n;
+  };
+
+  /**
+   * The range of a piece of the page's text: the occurrence whose surroundings agree best, and of
+   * those the one nearest its position (as the server's anchor.FindQuote chooses).
+   */
   function findText(q: PageText): Range | null {
     if (!q.exact) return null;
     const idx = textNodes();
-    let best = -1, bestScore = -1;
+    let best = -1, bestScore = -1, bestDist = 0;
+    let seen = 0, seenAt = 0; // code points before seenAt, counted as the search goes
     for (let at = idx.text.indexOf(q.exact); at >= 0; at = idx.text.indexOf(q.exact, at + 1)) {
+      seen += codePoints(idx.text.slice(seenAt, at));
+      seenAt = at;
       const score = commonSuffix(idx.text.slice(0, at), q.prefix) + commonPrefix(idx.text.slice(at + q.exact.length), q.suffix);
-      if (score > bestScore) [best, bestScore] = [at, score];
+      const dist = Math.abs(seen - (q.position ?? 0));
+      if (score > bestScore || (score === bestScore && dist < bestDist)) [best, bestScore, bestDist] = [at, score, dist];
     }
     if (best < 0) return null;
     const r = document.createRange();
@@ -123,7 +140,10 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
     range.setEnd(...pointAt(idx, to, true));
     return {
       range,
-      text: { exact: idx.text.slice(from, to), prefix: idx.text.slice(Math.max(0, from - 32), from), suffix: idx.text.slice(to, to + 32) },
+      text: {
+        exact: idx.text.slice(from, to), prefix: idx.text.slice(Math.max(0, from - 32), from), suffix: idx.text.slice(to, to + 32),
+        position: codePoints(idx.text.slice(0, from)),
+      },
     };
   }
 

@@ -2,11 +2,16 @@
 // annotate.ts). They go through postMessage, each side posting only to the other's origin and
 // taking messages only from it; every message carries lr: 1.
 
-/** A part of the page's text: the text and a little of what is around it. */
+/**
+ * A part of the page's text: the text, a little of what is around it, and where it starts in the
+ * page's text (in code points, as the server counts), which tells apart repeats whose
+ * surroundings are the same too.
+ */
 export interface PageText {
   exact: string;
   prefix: string;
   suffix: string;
+  position: number;
 }
 
 /** A comment on the page: its element (a CSS path) or its text, numbered like its card. */
