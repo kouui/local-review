@@ -2,7 +2,7 @@
 // version once a second. Unchanged comments and messages keep their object identity across
 // reloads, so only the threads that actually changed re-render.
 import { api } from '../api';
-import type { ChatMessage, Comment, ReviewRecord } from '../types';
+import type { ChatMessage, Comment, ReviewRecord, Version } from '../types';
 
 /** Reuses each old item that is unchanged in the new list (same id, same JSON). */
 export function reconcile<T extends { id: string }>(old: T[], next: T[]): T[] {
@@ -32,6 +32,11 @@ export class ReviewStore {
   version: number | null = null;
   /** Called when a poll finds the threads changed (the agent replied, say). */
   onThreadsChanged: (() => void) | null = null;
+  /**
+   * What else each poll asks about (the Snapshot view's files on disk, see
+   * SnapshotStore.versionQuery), and what to do with the answer.
+   */
+  pollAlso: (() => { params: { tree?: string; path?: string }; done: (v: Version) => void } | null) | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
 
   drafts = $derived(this.comments.filter((c) => c.status === 'draft').length);
@@ -51,7 +56,10 @@ export class ReviewStore {
   /** The state version is the state file's mtime: a stat per poll until something changes. */
   async poll(): Promise<void> {
     try {
-      const { v, watching } = await api.version();
+      const also = this.pollAlso?.() ?? null;
+      const j = await api.version(also?.params);
+      also?.done(j);
+      const { v, watching } = j;
       if (v !== this.version) await this.load(true);
       else this.watching = !!watching;
     } catch {

@@ -192,6 +192,28 @@ export interface Tree {
   rev: string;
   commit: string | null;
   files: string[];
+  /** Folders with no listed file in them (a folder just made); the working tree's only. */
+  dirs: string[];
+  /** A fingerprint of the working tree's files and folders, which changes as they come and go. */
+  version?: string;
+}
+
+/** A deleted file or folder in the trash, until it is restored or `clean` empties it. */
+export interface TrashItem {
+  id: string;
+  path: string;
+  dir: boolean;
+  deleted_at: string;
+}
+
+/** What the page polls: the state's version, and when asked, the working tree's and a file's. */
+export interface Version {
+  v: number;
+  watching: boolean;
+  /** Tree.version now (asked with tree=1). */
+  tree?: string;
+  /** The hash of the file asked about now ("" when it is gone). */
+  file?: string;
 }
 
 export interface FileContent {
@@ -203,6 +225,8 @@ export interface FileContent {
   text: string | null;
   /** Git blob id of the content; "" when it is too large to read. */
   hash: string;
+  /** A working-tree text file the editor can open (UTF-8, one kind of line ending). */
+  editable: boolean;
 }
 
 /** One comment's place in a file's content; in an HTML file, also on its rendered page. */

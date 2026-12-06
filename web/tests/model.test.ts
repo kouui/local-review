@@ -3,6 +3,7 @@ import { kindOf, sortByKind, sumLines } from '../src/lib/kinds';
 import { linesLabel } from '../src/lib/labels';
 import { placeComments, sideFor, visibleOn } from '../src/lib/placement';
 import { reconcile } from '../src/lib/state/review.svelte';
+import { movedPath, parentOf } from '../src/lib/state/snapshot.svelte';
 import { splitText } from '../src/lib/text';
 import { allDirs, dirsOf, fileTree, isDir } from '../src/lib/tree';
 import type { Comment, FileDiff, Selector, Side } from '../src/lib/types';
@@ -31,6 +32,23 @@ describe('fileTree', () => {
     expect(tree.kids[1]).toMatchObject({ name: 'README.md', path: 'README.md' });
     expect(allDirs(tree)).toEqual(['app/src', 'app/src/main', 'app/src/test']);
     expect(dirsOf(tree, 'app/src/test/T.kt')).toEqual(['app/src', 'app/src/test']);
+  });
+
+  it('shows folders with nothing listed in them, in folders with files or on their own', () => {
+    const tree = fileTree(['src/A.kt', 'README.md'], (p) => p, ['src/empty', 'new/inner']);
+    expect(allDirs(tree)).toEqual(['src', 'src/empty', 'new/inner']);
+    const src = tree.kids[0];
+    expect(isDir(src) && src.kids.map((k) => k.name)).toEqual(['A.kt', 'empty']);
+  });
+});
+
+describe('file operation paths', () => {
+  it('moves a path, or one inside a moved folder, and nothing else', () => {
+    expect(movedPath('a/b.txt', 'a/b.txt', 'c.txt')).toBe('c.txt');
+    expect(movedPath('a/b/c.txt', 'a/b', 'x/y')).toBe('x/y/c.txt');
+    expect(movedPath('a/bc.txt', 'a/b', 'x')).toBe('a/bc.txt');
+    expect(parentOf('a/b/c.txt')).toBe('a/b');
+    expect(parentOf('top.txt')).toBe('');
   });
 });
 
