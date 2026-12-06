@@ -259,6 +259,7 @@ export class DiffStore {
     if (f.old_path && f.old_path !== f.new_path) q.old_path = f.old_path;
     q.old_rev = view.old_rev;
     q.new_tree = view.new_tree;
+    q.new_rev = view.new_rev;
     const u = this.ui(f);
     u.busy = true;
     try {

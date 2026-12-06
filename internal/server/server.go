@@ -271,6 +271,7 @@ func diff(app *hub.App, q map[string]string) (any, error) {
 	}
 	if len(paths) > 0 && q["old_rev"] != "" && q["new_tree"] != "" {
 		o.Trees = &[2]string{q["old_rev"], q["new_tree"]}
+		o.NewRev = q["new_rev"]
 	}
 	return app.Repo.ComputeDiff(o)
 }

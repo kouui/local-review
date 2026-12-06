@@ -84,4 +84,23 @@ func TestDiffNamesTheRevisionOfItsNewSide(t *testing.T) {
 	g, stack := setupStack(t)
 	eq(t, g.diff(DiffOptions{Mode: "stack", Branch: "s1", Stack: stack}).NewRev, g.Git("rev-parse", "s1"))
 	eq(t, g.diff(DiffOptions{Mode: "stack", Branch: "s2", Stack: stack}).NewRev, Worktree)
+
+	// The commit is the one the tree was read from (resolved once, not again after the diff).
+	cv, sv := f.diff(DiffOptions{Mode: "commit", Rev: "HEAD"}), g.diff(DiffOptions{Mode: "stack", Branch: "s1", Stack: stack})
+	eq(t, cv.NewTree, strings.TrimSpace(f.Git("rev-parse", cv.NewRev+"^{tree}")))
+	eq(t, sv.NewTree, strings.TrimSpace(g.Git("rev-parse", sv.NewRev+"^{tree}")))
+	// Re-fetching one file into a view keeps that view's new_rev.
+	v := f.diff(DiffOptions{Mode: "commit", Rev: "HEAD"})
+	one := func(rev string) (*DiffView, error) {
+		return f.repo.ComputeDiff(DiffOptions{Mode: "commit", Paths: []string{"Foo.kt"}, Trees: &[2]string{v.OldRev, v.NewTree}, NewRev: rev})
+	}
+	if got, err := one(v.NewRev); err != nil || got.NewRev != head {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	if got, err := one(""); err != nil || got.NewRev != Worktree {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	if _, err := one("nope"); err == nil {
+		t.Fatal("accepted an unknown new_rev")
+	}
 }
