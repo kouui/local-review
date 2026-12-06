@@ -51,3 +51,11 @@ jobs:
         run: npx --prefix web playwright install --with-deps chromium
       - name: end-to-end tests (Playwright)
         run: npm --prefix web run e2e -- --trace off
+      - name: keep the pages of failed end-to-end tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-test-results
+          path: web/test-results
+          if-no-files-found: ignore
+          retention-days: 7
