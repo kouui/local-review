@@ -106,8 +106,13 @@ gh api repos/kouui/local-review/pulls/<N>/comments/<comment_id>/replies -f body=
 gh api -X POST repos/kouui/local-review/pulls/<N>/ccr/comments/<comment_id>/resolve
 gh api repos/kouui/local-review/pulls/<N>/ccr/review_threads    # 检查是否全部已解决
 
-# 看 CI
-gh api "repos/kouui/local-review/commits/<sha>/check-runs" --jq '.check_runs[] | "\(.name) \(.status) \(.conclusion)"'
+# 看 CI：filter=all 列出同名 job 的每一次运行（默认的 latest 只给每个 job 最新的一次）；
+# 一页最多 100 条，total 超过 100 时把 page 改成 2、3… 再查（--paginate 在这个环境里可能只取第一页）
+gh api "repos/kouui/local-review/commits/<sha>/check-runs?filter=all&per_page=100&page=1" \
+  --jq '"total \(.total_count)", (.check_runs[] | "\(.name) \(.status) \(.conclusion)")'
+# 只列出没完成或没成功的运行，应该没有输出
+gh api "repos/kouui/local-review/commits/<sha>/check-runs?filter=all&per_page=100&page=1" \
+  --jq '.check_runs[] | select(.status != "completed" or .conclusion != "success") | "\(.name) \(.status) \(.conclusion)"'
 
 # 合并并重置开发分支
 gh api -X PUT repos/kouui/local-review/pulls/<N>/merge -f merge_method=merge
