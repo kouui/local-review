@@ -224,8 +224,11 @@ func (r *Repo) AddComment(data Data) (*Comment, error) {
 	}
 	c := &Comment{Status: "draft", CreatedAt: Now(), Author: Reviewer, Body: body, Replies: []Reply{},
 		Head: r.Git.Head(), Branch: optString(branch)}
-	_, v2 := data["target"]
-	if v2 || Truthy(data["file"]) {
+	// Either field asks for a location: a selector without a target is an error (locationV2 says
+	// both are needed), not a general comment that silently drops the requested place.
+	_, hasTarget := data["target"]
+	_, hasSelector := data["selector"]
+	if hasTarget || hasSelector || Truthy(data["file"]) {
 		if c.Location, err = r.locationFrom(data, branch); err != nil {
 			return nil, err
 		}

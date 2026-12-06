@@ -47,6 +47,7 @@ func TestCommentsOnAnyFileInTheSnapshot(t *testing.T) {
 		at("x", "Foo.kt", "", map[string]any{"type": "text-quote", "exact": "not there"}),
 		at("x", "Foo.kt", "", map[string]any{"type": "text-quote", "exact": ""}),
 		at("x", "/etc/passwd", "", fileSel), at("x", "Foo.kt", "", nil), {"body": "x", "target": nil, "selector": fileSel},
+		{"body": "x", "selector": fileSel}, // a selector without a target is not a general comment
 	} {
 		if _, err := f.repo.AddComment(bad); err == nil {
 			t.Fatalf("accepted %v", bad)
