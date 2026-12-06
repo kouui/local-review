@@ -15,7 +15,7 @@ const file: FileDiff = {
 };
 
 function renderTable(sbs: boolean) {
-  const app = createApp({ root: '/r', name: 'r', branch: 'main', base: 'main', mode: 'branch', has_review: false, stack: null });
+  const app = createApp({ root: '/r', name: 'r', branch: 'main', base: 'main', mode: 'branch', has_review: false, stack: null, preview: '', preview_nojs: '' });
   return render(DiffTable, { props: { f: file, lines: undefined, sbs }, context: new Map([[APP_CONTEXT, app]]) }).body;
 }
 

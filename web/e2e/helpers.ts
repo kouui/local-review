@@ -22,6 +22,7 @@ export async function api<T = unknown>(path: string, body?: unknown, prefix = '/
 export async function open(page: Page, id = 'tipcalc') {
   await page.goto(`${env.url}/w/${id}/`);
   await expect(page.locator('header h1')).toBeVisible();
+  await settled(page);
 }
 
 /** The paths in the file tree, sorted. */
@@ -29,8 +30,15 @@ export async function treePaths(page: Page): Promise<string[]> {
   return (await page.locator('aside [data-path]').evaluateAll((els) => els.map((e) => e.getAttribute('data-path')!))).sort();
 }
 
+/** Shows a diff mode and waits for its view: a click on the view being replaced would be lost. */
 export async function setMode(page: Page, mode: string) {
   await page.getByTestId('mode').selectOption(mode);
+  await settled(page);
+}
+
+/** Waits until the view shown has loaded (it shows something, and isn't loading anything). */
+export async function settled(page: Page) {
+  await expect(page.locator('main[aria-busy="false"] > :not(:empty)').first()).toBeVisible();
 }
 
 /** Waits until the file tree lists exactly these paths. */

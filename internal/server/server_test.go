@@ -23,6 +23,7 @@ type env struct {
 	hub  *hub.Hub
 	repo *review.Repo
 	port int
+	srv  *Server
 }
 
 func start(t *testing.T) *env {
@@ -34,10 +35,11 @@ func start(t *testing.T) *env {
 	}
 	h := hub.New()
 	h.Add(&hub.App{Repo: repo, Base: "main", Mode: "branch"})
-	srv := httptest.NewServer(New(h, localreview.Assets))
+	s := New(h, localreview.Assets)
+	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close)
 	port := srv.Listener.Addr().(*net.TCPAddr).Port
-	return &env{t: t, url: srv.URL, hub: h, repo: repo, port: port}
+	return &env{t: t, url: srv.URL, hub: h, repo: repo, port: port, srv: s}
 }
 
 func (e *env) do(method, path, body string, header map[string]string) (int, string, http.Header) {
@@ -217,6 +219,32 @@ func TestDiffAndRevisionValidation(t *testing.T) {
 	}
 }
 
+// Pages in the HTML preview run on an origin of their own: the server answers them (and any other
+// site) no CORS preflight and sends no CORS headers, so they can neither post nor read answers.
+func TestNoCORS(t *testing.T) {
+	e := start(t)
+	origin := map[string]string{"Origin": "http://127.0.0.1:7401", "Access-Control-Request-Method": "POST",
+		"Access-Control-Request-Headers": "x-local-review, content-type"}
+	for _, c := range []struct{ method, path, body string }{
+		{"OPTIONS", "/api/comments", ""}, {"GET", "/api/comments", ""}, {"GET", "/api/meta", ""}, {"GET", "/api/worktrees", ""},
+		{"POST", "/api/comments", `{"body": "x"}`},
+	} {
+		_, _, h := e.do(c.method, c.path, c.body, origin)
+		for k := range h {
+			if strings.HasPrefix(strings.ToLower(k), "access-control-") {
+				t.Errorf("%s %s: %s: %s", c.method, c.path, k, h.Get(k))
+			}
+		}
+	}
+	if code, _, _ := e.do("OPTIONS", "/api/comments", "", origin); code < 400 {
+		t.Fatalf("preflight answered: %d", code)
+	}
+	e.srv.Preview, e.srv.PreviewNoJS = "http://127.0.0.1:7401", "http://127.0.0.1:7402"
+	if _, meta := e.get("/api/meta"); meta["preview"] != "http://127.0.0.1:7401" || meta["preview_nojs"] != "http://127.0.0.1:7402" {
+		t.Fatalf("meta: %v", meta)
+	}
+}
+
 func TestCommentsOnAnyPartOfAFile(t *testing.T) {
 	e := start(t)
 	code, c := e.post("/api/comments", `{"body": "the whole file", "target": {"path": "New File.md", "rev": "worktree"}, "selector": {"type": "file"}}`)
@@ -235,7 +263,7 @@ func TestCommentsOnAnyPartOfAFile(t *testing.T) {
 			t.Fatalf("%s: %d %v", bad, code, v)
 		}
 	}
-	if _, v := e.post("/api/comments", `{"body": "x", "target": {"path": "Foo.kt"}, "selector": {"type": "html-element"}}`); !strings.Contains(v["error"].(string), "not supported yet") {
+	if _, v := e.post("/api/comments", `{"body": "x", "target": {"path": "Foo.kt"}, "selector": {"type": "html-element", "css": "body"}}`); !strings.Contains(v["error"].(string), "not an HTML file") {
 		t.Fatalf("html-element: %v", v)
 	}
 	code, a := e.get("/api/anchors?path=New+File.md")

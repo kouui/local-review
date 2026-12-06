@@ -280,3 +280,9 @@ func (r *Repo) RevFile(rev, path string, limit int64) (data []byte, size int64, 
 	data, err = r.runBytes("cat-file", "blob", spec)
 	return data, size, err == nil, err
 }
+
+// Ignored reports whether git ignores a working-tree path (a tracked file never is).
+func (r *Repo) Ignored(path string) bool {
+	_, _, err := run(r.Root, nil, "check-ignore", "-q", "--", path)
+	return err == nil
+}

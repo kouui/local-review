@@ -25,6 +25,12 @@ const ok = [
   { ...base, target: { path: 'logo.png', rev: 'worktree', side: null }, selector: { type: 'file' }, current_line: null, current_start: null, outdated: false },
   { ...base, target: { path: 'a.md', rev: sha, side: null }, selector: { type: 'text-quote', exact: 'a\nb', prefix: 'x', suffix: '', position: 3 },
     current_line: 2, current_start: 1, outdated: false },
+  { ...base, target: { path: 'site/index.html', rev: 'worktree', side: null },
+    selector: { type: 'html-element', css: 'body > main > p:nth-of-type(2)', tag: 'p', text: 'Enter the bill below.',
+      fallback: { exact: 'Enter the bill below.', prefix: '<p>', suffix: '</p>', position: 120 } },
+    current_line: 14, current_start: 14, outdated: false },
+  { ...base, target: { path: 'site/index.html', rev: 'worktree', side: null },
+    selector: { type: 'html-element', css: 'body > img', tag: 'img', text: 'logo.png' }, current_line: null, current_start: null, outdated: true },
 ];
 
 describe('comments-v2 schema', () => {
@@ -43,7 +49,9 @@ describe('comments-v2 schema', () => {
       { ...ok[4], selector: { type: 'file', line: 1 } },
       { ...ok[5], selector: { type: 'text-quote', exact: '' , prefix: '', suffix: '', position: 0 } },
       { ...ok[5], selector: { type: 'text-quote', exact: 'a', prefix: '', suffix: '', position: 0, line: 1 } },
-      { ...ok[1], selector: { type: 'html-element', css: 'p' } },
+      { ...ok[1], selector: { type: 'html-element', css: 'p' } }, // no tag and text
+      { ...ok[6], selector: { ...ok[6].selector, css: '' } },
+      { ...ok[6], selector: { ...ok[6].selector, fallback: { exact: 'x' } } },
       { ...ok[0], current_line: 3 },
       { ...ok[1], status: 'done' },
     ];

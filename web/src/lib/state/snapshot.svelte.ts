@@ -17,6 +17,10 @@ export class SnapshotStore {
   revs = $state.raw<Revs | null>(null);
   /** The comments about the file shown, placed in the content shown (same hash). */
   anchors = $state.raw<Anchors | null>(null);
+  /** HTML files are shown rendered (the preview) rather than as source. */
+  render = $state(true);
+  /** The preview runs the page's own scripts. */
+  pageJS = $state(true);
   private seq = 0;
   private fileSeq = 0;
   private anchorSeq = 0;
@@ -30,12 +34,26 @@ export class SnapshotStore {
   private get readRev(): string {
     return this.rev ? (this.tree?.commit ?? this.rev) : '';
   }
+  /** The revision the preview serves: the commit the tree was read from, or the working tree. */
+  previewRev = $derived(this.rev ? (this.tree?.commit ?? null) : WORKTREE);
   /** Comment forms belong to the revision they were opened on (see UiStore.openForm). */
   viewKey = $derived(`snap|${this.commentRev ?? ''}`);
 
   constructor(private readonly prefs: Prefs) {
     this.rev = prefs.get('snapRev', '');
     this.selected = prefs.get('snapFile', '') || null;
+    this.render = prefs.get('snapRender', '1') !== '0';
+    this.pageJS = prefs.get('snapJS', '1') !== '0';
+  }
+
+  setRender(on: boolean) {
+    this.render = on;
+    this.prefs.set('snapRender', on ? '1' : '0');
+  }
+
+  setPageJS(on: boolean) {
+    this.pageJS = on;
+    this.prefs.set('snapJS', on ? '1' : '0');
   }
 
   async loadRevs(): Promise<void> {

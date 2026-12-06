@@ -20,6 +20,9 @@ export interface Meta {
   mode: string;
   has_review: boolean;
   stack: Phase[] | null;
+  /** The origins of the HTML preview's servers, for pages with their scripts and without ("" without them). */
+  preview: string;
+  preview_nojs: string;
 }
 
 export interface Worktree {
@@ -101,10 +104,18 @@ export interface Quote {
   position: number;
 }
 
+/** An element of a rendered HTML page: its CSS path, tag and text when it was made. */
+export interface PageElement {
+  css: string;
+  tag: string;
+  text: string;
+  fallback?: Quote;
+}
+
 export type Selector =
   | ({ type: 'lines' } & Anchor)
   | ({ type: 'text-quote' } & Quote)
-  | { type: 'html-element'; css: string; tag: string; text: string; fallback?: Quote }
+  | ({ type: 'html-element' } & PageElement)
   | { type: 'file' };
 
 /** The file a comment is about: its path, which version ('worktree' or a sha), the diff side. */
@@ -194,13 +205,22 @@ export interface FileContent {
   hash: string;
 }
 
+/** One comment's place in a file's content; in an HTML file, also on its rendered page. */
+export interface AnchorAt extends Annotation {
+  id: string;
+  /** The CSS path of its element now. */
+  element?: string;
+  /** The page's text it is about (a quote, or an element found only by its text). */
+  text?: Quote;
+}
+
 /** The comments about one file's content (see /api/anchors), each placed in it. */
 export interface Anchors {
   path: string;
   rev: string;
   commit: string | null;
   hash: string;
-  comments: ({ id: string } & Annotation)[];
+  comments: AnchorAt[];
 }
 
 export interface Revs {
@@ -211,13 +231,22 @@ export interface Revs {
   commits: Commit[];
 }
 
-/** Where a new comment goes: lines (line, or start_line..line) or the whole file, at a revision. */
+/**
+ * Where a new comment goes, at a revision: lines (line, or start_line..line), the whole file, or
+ * on an HTML file's rendered page an element (css, with its tag and text to show) or a piece of
+ * the page's text (quote).
+ */
 export interface Place {
   path: string;
   /** 'worktree' or a commit sha. */
   rev: string;
   side: Side | null;
-  kind: 'lines' | 'file';
+  kind: 'lines' | 'file' | 'element' | 'text';
   line?: number;
   start_line?: number;
+  css?: string;
+  tag?: string;
+  text?: string;
+  /** position: where the text starts in the page's text, in code points (it tells repeats apart). */
+  quote?: { exact: string; prefix: string; suffix: string; position: number };
 }

@@ -97,6 +97,18 @@ func (r *Repo) locationFrom(data Data, branch string) (Location, error) {
 	return Location{Target: t, Selector: sel}, nil
 }
 
+// htmlContent is an HTML file's content, for selectors made on its rendered page.
+func (r *Repo) htmlContent(branch, rev, path string) (*anchor.Content, error) {
+	if !anchor.IsHTML(path) {
+		return nil, fmt.Errorf("%s is not an HTML file", path)
+	}
+	c := r.fileContent(branch, rev, path)
+	if c == nil {
+		return nil, fmt.Errorf("no such file: %s", path)
+	}
+	return c, nil
+}
+
 func (r *Repo) linesSelector(t *Target, branch string, start, line int) (*anchor.Selector, error) {
 	c := r.fileContent(branch, t.Rev, t.Path)
 	var lines []string
@@ -113,6 +125,15 @@ func (r *Repo) linesSelector(t *Target, branch string, start, line int) (*anchor
 //	          {type: "file"}
 //	          {type: "text-quote", exact, position?}  (the occurrence nearest position, a
 //	                                                  character offset; the first without it)
+//	          {type: "text-quote", exact, prefix, suffix, rendered: true}  (in an HTML file: text
+//	                                                  as the rendered page shows it)
+//	          {type: "html-element", css}  (an element of an HTML file, by a CSS path as the
+//	                                       preview makes it; see anchor.ElementAt)
+//	          {type: "html-element", css, tag, text, picked: true}  (an element picked on the
+//	                                       rendered page, found in the file by its tag and
+//	                                       text; see anchor.ElementPicked)
+//	          {type: "html-element", css, tag, text, fallback?}  (a stored element, found as
+//	                                       the file is now; see anchor.ElementNow)
 //
 // A revision is stored as the full sha of its commit. The selector is completed from the file:
 // a line's text and context, a quote's prefix and suffix.
@@ -191,6 +212,24 @@ func (r *Repo) locationV2(data Data, branch string) (Location, error) {
 				return Location{}, err
 			}
 		}
+		prefix, err1 := sd.Str("prefix")
+		suffix, err2 := sd.Str("suffix")
+		if err1 != nil || err2 != nil {
+			return Location{}, errors.New("selector.prefix and selector.suffix must be strings")
+		}
+		if Truthy(sd["rendered"]) {
+			// Text selected on the rendered page: quote its source.
+			c, err := r.htmlContent(branch, t.Rev, path)
+			if err != nil {
+				return Location{}, err
+			}
+			q, err := anchor.PageQuote(c.Text, &anchor.Quote{Exact: exact, Prefix: prefix, Suffix: suffix, Position: max(position, 0)})
+			if err != nil {
+				return Location{}, err
+			}
+			sel = &anchor.Selector{Type: anchor.TypeTextQuote, Quote: q}
+			break
+		}
 		c := r.fileContent(branch, t.Rev, path)
 		if c == nil {
 			return Location{}, fmt.Errorf("no such file: %s", path)
@@ -198,11 +237,6 @@ func (r *Repo) locationV2(data Data, branch string) (Location, error) {
 		// A quote made from an existing one (a chat reference turned into a comment) brings the
 		// context around it: find the occurrence it identifies first, as the file may have moved
 		// since its position was recorded.
-		prefix, err1 := sd.Str("prefix")
-		suffix, err2 := sd.Str("suffix")
-		if err1 != nil || err2 != nil {
-			return Location{}, errors.New("selector.prefix and selector.suffix must be strings")
-		}
 		if exact != "" && (prefix != "" || suffix != "") {
 			if from, _, ok := anchor.FindQuote(c.Text, &anchor.Quote{Exact: exact, Prefix: prefix, Suffix: suffix, Position: position}); ok {
 				position = utf8.RuneCountInString(c.Text[:from])
@@ -214,7 +248,45 @@ func (r *Repo) locationV2(data Data, branch string) (Location, error) {
 		}
 		sel = &anchor.Selector{Type: anchor.TypeTextQuote, Quote: q}
 	case anchor.TypeHTMLElement:
-		return Location{}, errors.New("html-element comments are not supported yet: they come with the HTML preview")
+		css, ok := sd["css"].(string)
+		if !ok || css == "" {
+			return Location{}, errors.New("selector.css must be a CSS path")
+		}
+		c, err := r.htmlContent(branch, t.Rev, path)
+		if err != nil {
+			return Location{}, err
+		}
+		var e *anchor.Element
+		tag, _ := sd["tag"].(string)
+		switch {
+		case tag != "" && Truthy(sd["picked"]):
+			// Picked on the rendered page: the element with what the page showed, wherever the
+			// page's scripts or an edit since have put it.
+			text, _ := sd["text"].(string)
+			e, err = anchor.ElementPicked(c.Text, css, tag, text)
+		case tag != "":
+			// A selector made from an existing one (a chat reference turned into a comment): find
+			// its element as the file is now, as its comment would; another element may have its
+			// old path.
+			text, _ := sd["text"].(string)
+			stored := &anchor.Element{CSS: css, Tag: tag, Text: text}
+			if fd, err := sd.Obj("fallback"); err == nil && fd != nil {
+				stored.Fallback = &anchor.Quote{}
+				stored.Fallback.Exact, _ = fd["exact"].(string)
+				stored.Fallback.Prefix, _ = fd["prefix"].(string)
+				stored.Fallback.Suffix, _ = fd["suffix"].(string)
+				if v, ok := fd["position"]; ok && v != nil {
+					stored.Fallback.Position, _ = PyInt(v)
+				}
+			}
+			e, err = anchor.ElementNow(c.Text, stored)
+		default:
+			e, err = anchor.ElementAt(c.Text, css)
+		}
+		if err != nil {
+			return Location{}, err
+		}
+		sel = &anchor.Selector{Type: anchor.TypeHTMLElement, Element: e}
 	default:
 		return Location{}, fmt.Errorf("unknown selector type: %s", textutil.Repr(typ))
 	}
@@ -395,27 +467,27 @@ func (f *Ref) annotate(a *Annotation)     { f.Annotation = a }
 // diff's) file is what it was when the comment was made.
 func (l *Location) fixed() bool { return l.Pinned() || l.OldSide() }
 
-// position is where a location is in content: the first and last line it covers (0 for a
-// whole file) and whether it is there. Lines and files at a fixed revision are where they were
-// made without reading anything.
-func position(l *Location, c func() *anchor.Content) (start, end int, ok bool) {
+// position is where a location is in content. Lines and files at a fixed revision are where they
+// were made without reading anything.
+func position(l *Location, c func() *anchor.Content) (anchor.Found, bool) {
 	if l.fixed() {
 		switch l.Selector.Type {
 		case anchor.TypeLines:
 			if a := l.Selector.Anchor; a != nil {
-				return max(1, a.Line-a.Lines()+1), a.Line, true
+				return anchor.Found{Start: max(1, a.Line-a.Lines()+1), End: a.Line}, true
 			}
 		case anchor.TypeFile:
-			return 0, 0, true
+			return anchor.Found{}, true
 		}
 	}
-	return anchor.Place(l.Selector, c())
+	return anchor.Find(l.Selector, c())
 }
 
-func annotation(start, end int, ok bool) *Annotation {
+func annotation(f anchor.Found, ok bool) *Annotation {
 	ann := &Annotation{Outdated: !ok}
-	if ok && end != 0 {
-		ann.CurrentLine, ann.CurrentStart = &end, &start
+	if ok && f.End != 0 {
+		ann.CurrentLine, ann.CurrentStart = &f.End, &f.Start
+		ann.css, ann.byText = f.CSS, f.ByText
 	}
 	return ann
 }
@@ -472,7 +544,7 @@ func (r *Repo) annotate(items []anchored) {
 		t := loc.Target
 		if loc.Type() == anchor.TypeFile && !loc.fixed() {
 			// A whole-file comment is there while the file is: don't load a file that may be big.
-			it.annotate(annotation(0, 0, cache.has(it.branchName(), t.Rev, t.Path)))
+			it.annotate(annotation(anchor.Found{}, cache.has(it.branchName(), t.Rev, t.Path)))
 			continue
 		}
 		it.annotate(annotation(position(loc, func() *anchor.Content { return cache.get(it.branchName(), t.Rev, t.Path) })))

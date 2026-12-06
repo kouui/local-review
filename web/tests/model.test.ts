@@ -108,6 +108,9 @@ describe('locations', () => {
     expect(placeRequest({ path: 'a', rev: 'worktree', side: 'new', kind: 'lines', line: 7, start_line: 7 }).selector).toEqual({ type: 'lines', line: 7 });
     expect(placeRequest({ path: 'p.png', rev: 'abc', side: null, kind: 'file' })).toEqual({
       target: { path: 'p.png', rev: 'abc', side: null }, selector: { type: 'file' } });
+    // A picked element goes with what was picked: the server finds it in the source by that.
+    expect(placeRequest({ path: 'i.html', rev: 'worktree', side: null, kind: 'element', css: 'body > p:nth-of-type(2)', tag: 'p', text: 'Hi' }).selector)
+      .toEqual({ type: 'html-element', css: 'body > p:nth-of-type(2)', tag: 'p', text: 'Hi', picked: true });
   });
 
   it('make a comment where a reference is now', () => {
@@ -116,6 +119,10 @@ describe('locations', () => {
     // A quote keeps the context that tells its occurrence apart, for the server to find it again.
     const q = comment('q', on('A.kt', null, 'worktree', { type: 'text-quote', exact: 'x', prefix: 'a ', suffix: ' b', position: 4 }));
     expect(requestAt(q).selector).toEqual({ type: 'text-quote', exact: 'x', prefix: 'a ', suffix: ' b', position: 4 });
+    // An element brings what finds it again, not only the path it had.
+    const fallback = { exact: 'Enter', prefix: '<p>', suffix: ' the bill', position: 40 };
+    const e = comment('e', on('i.html', null, 'worktree', { type: 'html-element', css: 'body > p', tag: 'p', text: 'Enter the bill', fallback }));
+    expect(requestAt(e).selector).toEqual({ type: 'html-element', css: 'body > p', tag: 'p', text: 'Enter the bill', fallback });
   });
 
   it('describe where they are', () => {

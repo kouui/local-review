@@ -5,7 +5,7 @@
   import { autofocus } from '../../lib/actions';
   import { langFor } from '../../lib/highlight';
   import { linesLabel } from '../../lib/labels';
-  import { linesOf, pathOf, quoteOf } from '../../lib/location';
+  import { elementOf, elementText, linesOf, pathOf, quoteOf } from '../../lib/location';
   import { useApp } from '../../lib/state/app.svelte';
   import type { Comment } from '../../lib/types';
   import Markdown from '../common/Markdown.svelte';
@@ -27,6 +27,7 @@
   // The code a thread is about, where it isn't shown right above it: a line comment's original
   // context (when it is away from its line, or the line is gone), and always a quote.
   const quote = $derived(quoteOf(c));
+  const element = $derived(elementOf(c));
   const ctx = $derived.by(() => {
     if (quote) return quote.exact;
     const a = linesOf(c);
@@ -85,7 +86,7 @@
     <button class="link" onclick={toggleFold} title={folded ? t('thread.unfold') : t('thread.fold')} aria-expanded={!folded}>{folded ? '▸' : '▾'}</button>
     <span class="badge {c.status}">{t(`status.${c.status}`)}</span>
     {#if c.outdated}<span class="badge outdated">{t('status.outdated')}</span>{/if}
-    <span class="loc">{#if showLoc || c.outdated}<Loc loc={c} />{:else if ranged}{t('thread.lines', { lines: linesLabel(c.current_start, c.current_line) })}{/if}{#if folded}&nbsp;<span data-content>{c.body.slice(0, 80)}</span>{/if}</span>
+    <span class="loc">{#if showLoc || c.outdated}<Loc loc={c} />{:else if element}<span data-content>{elementText(element.css, element.text)}</span>{:else if ranged}{t('thread.lines', { lines: linesLabel(c.current_start, c.current_line) })}{/if}{#if folded}&nbsp;<span data-content>{c.body.slice(0, 80)}</span>{/if}</span>
     <span class="id" data-content>{c.id}</span>
     {#if c.status === 'draft'}
       <button class="link" onclick={startEdit} disabled={busy}>{t('thread.edit')}</button>

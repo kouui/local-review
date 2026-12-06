@@ -93,6 +93,64 @@ func (r *Repo) readAt(p, rev string) (data []byte, size int64, err error) {
 	return data, size, nil
 }
 
+// MaxRawSize is the largest file the HTML preview serves.
+const MaxRawSize = 64 << 20
+
+// ErrNotServed is returned by RawFile for a file the preview doesn't serve.
+var ErrNotServed = errors.New("not served")
+
+// RawFile reads a file for the HTML preview: at a commit (rev, a sha) or in the working tree
+// (rev Worktree). The preview serves what the Snapshot view lists: working-tree reads go through
+// the workspace, which refuses paths and symlinks that leave the worktree, and files git ignores
+// are left out (they may hold secrets, like .env); nothing under .git is served. Both hold for
+// where a symlink leads, too.
+func (r *Repo) RawFile(p, rev string) ([]byte, error) {
+	if err := cleanPath(p); err != nil {
+		return nil, err
+	}
+	if inGit(p) {
+		return nil, ErrNotServed
+	}
+	var data []byte
+	var size int64
+	if rev == Worktree {
+		if r.Git.Ignored(p) {
+			return nil, ErrNotServed
+		}
+		// A symlink may lead elsewhere in the worktree: the same rules hold where it leads.
+		served := func(real string) error {
+			if real != p && (inGit(real) || r.Git.Ignored(real)) {
+				return ErrNotServed
+			}
+			return nil
+		}
+		var err error
+		if data, size, err = r.WS.ReadFileChecked(p, MaxRawSize, served); err != nil {
+			return nil, err
+		}
+	} else {
+		var ok bool
+		var err error
+		if data, size, ok, err = r.Git.RevFile(rev, p, MaxRawSize); err != nil || !ok {
+			return nil, fs.ErrNotExist
+		}
+	}
+	if data == nil && size > MaxRawSize {
+		return nil, fmt.Errorf("%s is too large to preview", p)
+	}
+	return data, nil
+}
+
+// inGit reports whether a path is in a .git directory (or is one).
+func inGit(p string) bool {
+	for _, seg := range strings.Split(p, "/") {
+		if strings.EqualFold(seg, ".git") {
+			return true
+		}
+	}
+	return false
+}
+
 // blobID is git's object id of a blob with this content.
 func blobID(data []byte) string {
 	h := sha1.New()
@@ -134,10 +192,14 @@ type Anchors struct {
 	Comments []AnchorAt `json:"comments"`
 }
 
-// AnchorAt is one comment's place in the content.
+// AnchorAt is one comment's place in the content. In an HTML file it also says where the comment
+// is on the rendered page: the CSS path of its element, or the text the page shows for its quote
+// (or for an element found only by its text).
 type AnchorAt struct {
 	ID string `json:"id"`
 	*Annotation
+	Element string        `json:"element,omitempty"`
+	Text    *anchor.Quote `json:"text,omitempty"`
 }
 
 // Anchors lists the comments that are about the file p at rev ("" for the working tree), with
@@ -167,6 +229,7 @@ func (r *Repo) Anchors(p, rev string) (*Anchors, error) {
 		out.Hash = blobID(data)
 		shown = anchor.NewContent(textutil.DecodeUTF8(data))
 	}
+	html := readable && anchor.IsHTML(p)
 	branch := r.Git.Branch()
 	// The content of each other place a comment can be about, read once: a commit's file (rev),
 	// or the live file of a branch ("" for the checked-out one).
@@ -217,7 +280,15 @@ func (r *Repo) Anchors(p, rev string) (*Anchors, error) {
 			default:
 				continue
 			}
-			out.Comments = append(out.Comments, AnchorAt{ID: c.ID, Annotation: annotation(position(&c.Location, func() *anchor.Content { return shown }))})
+			f, ok := position(&c.Location, func() *anchor.Content { return shown })
+			at := AnchorAt{ID: c.ID, Annotation: annotation(f, ok)}
+			if ok && html {
+				at.Element = f.CSS
+				if f.CSS == "" && f.From < f.To {
+					at.Text = anchor.ShownQuote(shown, f.From, f.To)
+				}
+			}
+			out.Comments = append(out.Comments, at)
 		}
 		return nil
 	})

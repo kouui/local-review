@@ -77,6 +77,34 @@ func TestSnapshotRefusesSymlinksOutOfTheWorktree(t *testing.T) {
 	}
 }
 
+func TestRawFileRefusesGitAndIgnoredFilesThroughLinks(t *testing.T) {
+	f := setup(t)
+	f.Write(".gitignore", ".env\nsecrets/\n")
+	f.Write(".env", "SECRET=1\n")
+	f.Write("secrets/key.txt", "KEY\n")
+	f.Write("site/page.html", "<p>hi</p>\n")
+	for link, to := range map[string]string{
+		"site/config.txt": "../.git/config", // tracked, like an alias committed to the repo
+		"site/env.txt":    "../.env",
+		"site/key.txt":    "../secrets/key.txt",
+		"site/g":          "../.git", // a directory: site/g/HEAD
+		"site/ok.html":    "page.html",
+	} {
+		if err := os.Symlink(to, filepath.Join(f.Dir, filepath.FromSlash(link))); err != nil {
+			t.Skip(err)
+		}
+	}
+	f.Git("add", ".gitignore", "site")
+	for _, p := range []string{"site/config.txt", "site/env.txt", "site/key.txt", "site/g/HEAD", ".env", ".git/config"} {
+		if data, err := f.repo.RawFile(p, Worktree); err == nil {
+			t.Errorf("%s: served %q", p, data)
+		}
+	}
+	if data, err := f.repo.RawFile("site/ok.html", Worktree); err != nil || string(data) != "<p>hi</p>\n" {
+		t.Fatalf("a link to a served file: %q %v", data, err)
+	}
+}
+
 func TestCompareView(t *testing.T) {
 	f := setup(t)
 	main := f.Git("rev-parse", "main")

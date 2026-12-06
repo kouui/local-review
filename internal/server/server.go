@@ -1,5 +1,7 @@
 // Package server is the review UI's HTTP server. It only answers on loopback names, and POSTs
-// must carry X-Local-Review: 1, which forces a CORS preflight so other websites can't post to it.
+// must carry X-Local-Review: 1, which forces a CORS preflight so other websites (and pages in the
+// HTML preview, on an origin of their own) can't post to it: it answers no preflight and sends no
+// CORS headers.
 package server
 
 import (
@@ -24,6 +26,9 @@ import (
 type Server struct {
 	Hub    *hub.Hub
 	Assets fs.FS
+	// Preview and PreviewNoJS are the origins of the HTML preview's servers (see package
+	// preview), for pages with their scripts and without; "" without them.
+	Preview, PreviewNoJS string
 }
 
 // New returns a server for h, serving the UI from assets.
@@ -156,7 +161,7 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request) {
 		s.send(w, http.StatusOK, body, "text/html; charset=utf-8")
 		return
 	case p == "/api/meta":
-		v, err = meta(app)
+		v, err = meta(app, s.Preview, s.PreviewNoJS)
 	case p == "/api/diff":
 		v, err = diff(app, q)
 	case p == "/api/commits":
@@ -230,16 +235,18 @@ type metaResponse struct {
 	Mode      string         `json:"mode"`
 	HasReview bool           `json:"has_review"`
 	Stack     []review.Phase `json:"stack"`
+	Preview   string         `json:"preview"`
+	NoJS      string         `json:"preview_nojs"`
 }
 
-func meta(app *hub.App) (any, error) {
+func meta(app *hub.App, preview, nojs string) (any, error) {
 	st, err := app.Repo.Store.Load()
 	if err != nil {
 		return nil, err
 	}
 	root := app.Repo.Root()
 	m := metaResponse{Root: root, Name: path.Base(root), Branch: app.Repo.Git.Branch(), Base: app.Base,
-		Mode: app.Mode, HasReview: len(st.Reviews) > 0}
+		Mode: app.Mode, HasReview: len(st.Reviews) > 0, Preview: preview, NoJS: nojs}
 	if app.Stack != nil {
 		m.Stack = app.Stack.Phases
 	}

@@ -2,8 +2,7 @@
   // Chat with the agent, docked on the right. Messages go to the agent straight away.
   import { t } from '../../lib/i18n/index.svelte';
   import { autofocus } from '../../lib/actions';
-  import { linesLabel } from '../../lib/labels';
-  import { placeRequest, revTag } from '../../lib/location';
+  import { placeRequest, placeText, revTag } from '../../lib/location';
   import { useApp } from '../../lib/state/app.svelte';
   import ChatMessage from './ChatMessage.svelte';
 
@@ -88,7 +87,7 @@
   <div class="compose" data-form>
     {#if ui.chatRef}
       {@const r = ui.chatRef}
-      <span class="ref-chip">@<span data-content>{r.branch && r.branch !== diff.reviewBranch ? `[${r.branch}] ` : ''}{r.path}{r.kind === 'file' ? t('loc.file') : `:${linesLabel(r.start_line, r.line)}`}{r.side !== 'old' && revTag(r.rev) ? ` ${revTag(r.rev)}` : ''}</span>{r.side === 'old' ? t('loc.old') : ''}
+      <span class="ref-chip">@<span data-content>{r.branch && r.branch !== diff.reviewBranch ? `[${r.branch}] ` : ''}{placeText(r, t('loc.file'))}{r.side !== 'old' && revTag(r.rev) ? ` ${revTag(r.rev)}` : ''}</span>{r.side === 'old' ? t('loc.old') : ''}
         <button class="x" onclick={() => (ui.chatRef = null)} title={t('chat.removeRef')} aria-label={t('chat.removeRef')}>✕</button></span>
     {/if}
     <textarea bind:value={ui.chatText} placeholder={t('chat.placeholder')} onkeydown={keydown} use:autofocus data-testid="chat-input"></textarea>

@@ -38,7 +38,8 @@ func quoteLabel(exact string) string {
 }
 
 // describe is where a comment or chat reference points, for the agent: "Foo.kt:7-9", "Foo.kt
-// (file)", `Foo.kt "a quote…"`, with "@<rev>" for a commit's file and the original lines of a
+// (file)", `Foo.kt "a quote…"`, `index.html body > p.lead "its text…"` (an element of a page,
+// by its CSS path now), with "@<rev>" for a commit's file and the original lines of a
 // line comment whose code changed. Line comments read exactly as they did before comments could
 // point at anything else.
 func describe(loc *Location, branch string, ann *Annotation) string {
@@ -70,6 +71,23 @@ func describe(loc *Location, branch string, ann *Annotation) string {
 			return prefix + fmt.Sprintf("%s %s (OUTDATED: that text has since changed)", file, q)
 		}
 		return prefix + fmt.Sprintf("%s %s%s", file, q, at)
+	case anchor.TypeHTMLElement:
+		e := sel.Element
+		css := e.CSS
+		if ann.css != "" {
+			css = ann.css // where it is now
+		}
+		what := file + " " + css
+		if e.Text != "" {
+			what += " " + quoteLabel(e.Text)
+		}
+		switch {
+		case ann.Outdated:
+			return prefix + what + " (OUTDATED: that element has since changed or been removed)"
+		case ann.byText:
+			return prefix + what + " (the element has changed; found by its text)" + at
+		}
+		return prefix + what + at
 	case anchor.TypeLines:
 	default:
 		return prefix + fmt.Sprintf("%s (%s)%s", file, sel.Type, at)
@@ -127,16 +145,25 @@ func around(lines []string, start, end int) []excerptRow {
 	return rows
 }
 
+// maxElementLines is how many lines of an element list shows.
+const maxElementLines = 10
+
 // excerpt is the code around a location, with line numbers and a marker on each line it covers;
 // "" for a whole file.
 func (r *Repo) excerpt(loc *Location, branch string, ann *Annotation) string {
 	found := ann != nil && !ann.Outdated && ann.CurrentLine != nil && *ann.CurrentLine != 0
 	switch loc.Type() {
 	case anchor.TypeLines:
-	case anchor.TypeTextQuote:
+	case anchor.TypeTextQuote, anchor.TypeHTMLElement:
 		if !found {
+			text := ""
+			if q := loc.Selector.Quote; q != nil {
+				text = q.Exact
+			} else {
+				text = loc.Selector.Element.Text
+			}
 			out := []string{}
-			for _, l := range strings.Split(loc.Selector.Quote.Exact, "\n") {
+			for _, l := range strings.Split(text, "\n") {
 				out = append(out, "> "+l)
 			}
 			return strings.Join(out, "\n")
@@ -149,6 +176,10 @@ func (r *Repo) excerpt(loc *Location, branch string, ann *Annotation) string {
 		start := end
 		if ann.CurrentStart != nil {
 			start = *ann.CurrentStart
+		}
+		if loc.Type() == anchor.TypeHTMLElement && end-start >= maxElementLines {
+			// A big element (a whole section, say): its first lines are enough to find it.
+			end = start + maxElementLines - 1
 		}
 		return numbered(around(c.Lines, start, end), end, end-start+1)
 	default:

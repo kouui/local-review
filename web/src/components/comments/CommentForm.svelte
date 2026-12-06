@@ -1,10 +1,10 @@
 <script lang="ts">
-  // A new comment on a line, range or file. It is saved as a draft until the review is submitted,
-  // or can go to the chat straight away instead.
+  // A new comment on a line, range or file, or an element or text of a rendered page. It is saved
+  // as a draft until the review is submitted, or can go to the chat straight away instead.
   import { t } from '../../lib/i18n/index.svelte';
   import { autofocus } from '../../lib/actions';
   import { linesLabel } from '../../lib/labels';
-  import { placeRequest, revTag } from '../../lib/location';
+  import { elementText, placeRequest, revTag, shortQuote } from '../../lib/location';
   import { useApp } from '../../lib/state/app.svelte';
   import type { CommentForm } from '../../lib/state/ui.svelte';
 
@@ -37,6 +37,10 @@
 <div class="cform" data-form data-testid="comment-form" data-ui>
   {#if form.target.kind === 'file'}
     <div class="hint" data-testid="form-where">{t('form.file')}{#if revTag(form.target.rev) && form.target.side !== 'old'} <span data-content>{revTag(form.target.rev)}</span>{/if}</div>
+  {:else if form.target.kind === 'element'}
+    <div class="hint" data-testid="form-where">{t('form.element')} <span data-content>{elementText(form.target.css ?? '', form.target.text ?? '')}</span></div>
+  {:else if form.target.kind === 'text'}
+    <div class="hint" data-testid="form-where">{t('form.text')} <span data-content>"{shortQuote(form.target.quote?.exact ?? '')}"</span></div>
   {:else if form.target.start_line}
     <div class="hint" data-testid="form-where">{t('form.lines', { lines: linesLabel(form.target.start_line, form.target.line) })}{form.target.side === 'old' ? t('loc.old') : ''}</div>
   {/if}

@@ -15,8 +15,8 @@ const (
 	TypeLines = "lines"
 	// TypeTextQuote is a quoted piece of text, found again by the text itself (a Quote).
 	TypeTextQuote = "text-quote"
-	// TypeHTMLElement is an element of a rendered HTML page. Reserved: the format is fixed here,
-	// but these selectors are neither made nor found yet.
+	// TypeHTMLElement is an element of a rendered HTML page, found again by its CSS path, its tag
+	// and text, or a quote of its text (an Element).
 	TypeHTMLElement = "html-element"
 	// TypeFile is a whole file.
 	TypeFile = "file"
@@ -42,8 +42,9 @@ type Quote struct {
 	Position int    `json:"position"`
 }
 
-// Element is a reserved html-element selector: a CSS path to the element, its tag, a fingerprint
-// of its text, and a text quote to fall back on when the element can't be found.
+// Element is an html-element selector: a CSS path to the element (see ElementAt), its tag, a
+// fingerprint of its text, and a quote of the start of its text in the source to fall back on
+// when the element itself can't be found.
 type Element struct {
 	CSS      string `json:"css"`
 	Tag      string `json:"tag"`
@@ -58,6 +59,15 @@ const QuoteContext = 32
 type Content struct {
 	Text  string
 	Lines []string
+	pg    *page // the text parsed as an HTML page, once an element is looked for
+}
+
+// page is the content parsed as an HTML page, parsed once.
+func (c *Content) page() *page {
+	if c.pg == nil {
+		c.pg = parsePage(c.Text)
+	}
+	return c.pg
 }
 
 // NewContent splits text into the lines selectors count (see textutil.SplitLines).
@@ -77,37 +87,59 @@ func Lines(lines []string, ok bool, path string, start, line int) (*Selector, er
 // File is the selector of a whole file.
 func File() *Selector { return &Selector{Type: TypeFile} }
 
-// Place finds a selector in a file's content, which is nil when the file doesn't exist. It
-// returns the first and last line the selector covers now (both 0 for a whole file) and whether
-// it was found; a selector that isn't found is outdated.
-func Place(s *Selector, c *Content) (start, end int, ok bool) {
+// Found is where a selector is in a file's content.
+type Found struct {
+	// Start and End are the first and last line it covers (both 0 for a whole file).
+	Start, End int
+	// From and To are the source bytes [From, To) of a quote or an element (0, 0 for others).
+	From, To int
+	// CSS is the path to an element found as an element, as it is now.
+	CSS string
+	// ByText is set for an element that wasn't found itself, only the quote of its text.
+	ByText bool
+}
+
+// Find finds a selector in a file's content, which is nil when the file doesn't exist. A selector
+// that isn't found is outdated.
+func Find(s *Selector, c *Content) (Found, bool) {
 	if c == nil || s == nil {
-		return 0, 0, false
+		return Found{}, false
 	}
 	switch s.Type {
 	case TypeLines:
 		if s.Anchor == nil {
-			return 0, 0, false
+			return Found{}, false
 		}
-		end = Locate(c.Lines, s.Anchor)
+		end := Locate(c.Lines, s.Anchor)
 		if end == 0 {
-			return 0, 0, false
+			return Found{}, false
 		}
-		return max(1, end-s.Anchor.Lines()+1), end, true
+		return Found{Start: max(1, end-s.Anchor.Lines()+1), End: end}, true
 	case TypeTextQuote:
 		if s.Quote == nil {
-			return 0, 0, false
+			return Found{}, false
 		}
 		from, to, found := FindQuote(c.Text, s.Quote)
 		if !found {
-			return 0, 0, false
+			return Found{}, false
 		}
-		return LineAt(c.Text, from), LineAt(c.Text, max(from, to-1)), true
+		return Found{Start: LineAt(c.Text, from), End: LineAt(c.Text, max(from, to-1)), From: from, To: to}, true
+	case TypeHTMLElement:
+		if s.Element == nil {
+			return Found{}, false
+		}
+		return c.page().findElement(s.Element)
 	case TypeFile:
-		return 0, 0, true
+		return Found{}, true
 	}
-	// html-element selectors are found by the HTML preview, which doesn't exist yet.
-	return 0, 0, false
+	return Found{}, false
+}
+
+// Place is where Find finds a selector: its first and last line (both 0 for a whole file), and
+// whether it was found.
+func Place(s *Selector, c *Content) (start, end int, ok bool) {
+	f, ok := Find(s, c)
+	return f.Start, f.End, ok
 }
 
 // LineAt is the 1-based line of the byte offset off in text.
