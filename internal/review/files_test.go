@@ -5,11 +5,15 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/kouui/local-review/internal/anchor"
 	"github.com/kouui/local-review/internal/testutil"
+	"github.com/kouui/local-review/internal/textutil"
 	"github.com/kouui/local-review/internal/workspace"
 )
 
@@ -202,6 +206,70 @@ func TestRenameTakesCommentsAlong(t *testing.T) {
 		t.Fatalf("rename out of the worktree: %v", err)
 	}
 	eq(t, f.comment(onFoo.ID).Target.Path, "src/Bar.kt")
+}
+
+// countBranchLookups puts a git on PATH that counts `git rev-parse --abbrev-ref HEAD` (what
+// git.Repo.Branch runs) before running the real git, and returns the count so far.
+func countBranchLookups(t *testing.T) func() int {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the counting git is a shell script")
+	}
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	log := filepath.Join(dir, "branch-lookups")
+	script := fmt.Sprintf("#!/bin/sh\ncase \" $* \" in *\" rev-parse --abbrev-ref HEAD \"*) echo >> '%s' ;; esac\nexec '%s' \"$@\"\n", log, real)
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return func() int {
+		data, err := os.ReadFile(log)
+		if errors.Is(err, fs.ErrNotExist) {
+			return 0
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Count(string(data), "\n")
+	}
+}
+
+func TestFileOperationsLookUpTheBranchOnce(t *testing.T) {
+	f := setup(t)
+	// Many comments and chat references on the checked-out branch (feature) and on another one.
+	const n = 100
+	if err := f.repo.Store.Modify(func(st *State) (bool, error) {
+		for i := range n {
+			for _, branch := range []string{"feature", "other"} {
+				loc := Location{Target: &Target{Path: "Foo.kt", Rev: Worktree}, Selector: &anchor.Selector{Type: anchor.TypeFile}}
+				st.Comments = append(st.Comments, &Comment{ID: fmt.Sprintf("%s-%d", branch, i), Status: "draft",
+					Author: Reviewer, Body: "x", Replies: []Reply{}, Location: loc, Branch: textutil.Set(branch)})
+				st.Chat = append(st.Chat, &ChatMessage{ID: fmt.Sprintf("chat-%s-%d", branch, i), Author: Reviewer,
+					Body: "x", Branch: textutil.Set(branch), Ref: textutil.Set(Ref{Location: loc, Branch: textutil.Set(branch)})})
+			}
+		}
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	lookups := countBranchLookups(t)
+	must[*FileContent](t)(f.repo.SaveFile("Foo.kt", "*", "// edited\n"+testutil.FooV2))
+	eq(t, lookups(), 1)
+	must[string](t)(f.repo.Rename("Foo.kt", "Bar.kt"))
+	eq(t, lookups(), 2)
+	// Only the checked-out branch's comments and references went along.
+	st := f.state()
+	for _, c := range st.Comments {
+		eq(t, c.Target.Path, map[string]string{"feature": "Bar.kt", "other": "Foo.kt"}[c.Branch.Get()])
+	}
+	for _, m := range st.Chat {
+		eq(t, m.Ref.Value.Target.Path, map[string]string{"feature": "Bar.kt", "other": "Foo.kt"}[m.Ref.Value.Branch.Get()])
+	}
 }
 
 func TestDeleteAndRestore(t *testing.T) {

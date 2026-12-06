@@ -37,22 +37,29 @@ func (e *ConflictError) Error() string {
 // ErrNotEditable is returned by SaveFile for a file the editor doesn't open: too large or binary.
 var ErrNotEditable = errors.New("this file is read-only here: it is too large or not text")
 
-// live reports whether a location follows the checked-out working tree's file: not a commit's
-// file, not the old side of a diff, not another stack branch's live file.
-func (r *Repo) live(l *Location, branch string) bool {
-	return l.Target != nil && !l.Pinned() && !l.OldSide() && (branch == "" || branch == r.Git.Branch())
-}
-
-// liveLocations is every comment's and chat reference's location that follows the working tree.
+// liveLocations is every comment's and chat reference's location that follows the checked-out
+// working tree's file: not a commit's file, not the old side of a diff, not another stack
+// branch's live file. The checked-out branch is looked up once (it runs git), and only when a
+// location is on a branch.
 func (r *Repo) liveLocations(st *State) []*Location {
+	current, looked := "", false
+	live := func(l *Location, branch string) bool {
+		if l.Target == nil || l.Pinned() || l.OldSide() {
+			return false
+		}
+		if branch != "" && !looked {
+			current, looked = r.Git.Branch(), true
+		}
+		return branch == "" || branch == current
+	}
 	var out []*Location
 	for _, c := range st.Comments {
-		if r.live(&c.Location, c.Branch.Get()) {
+		if live(&c.Location, c.Branch.Get()) {
 			out = append(out, &c.Location)
 		}
 	}
 	for _, m := range st.Chat {
-		if ref := m.Ref.Value; ref != nil && r.live(&ref.Location, ref.Branch.Get()) {
+		if ref := m.Ref.Value; ref != nil && live(&ref.Location, ref.Branch.Get()) {
 			out = append(out, &ref.Location)
 		}
 	}
