@@ -22,6 +22,10 @@ type Workspace interface {
 	// ReadFileLimit is ReadFile for a file that may be too big to load: it returns the file's
 	// size, and its content only when the size is at most limit (nil otherwise).
 	ReadFileLimit(rel string, limit int64) (data []byte, size int64, err error)
+	// ReadFileChecked is ReadFileLimit for a file that must pass check first. check gets the path
+	// of the file that was opened, relative to Root with symlinks resolved: rel itself, or where
+	// the links in it lead. An error from check refuses the read.
+	ReadFileChecked(rel string, limit int64, check func(real string) error) (data []byte, size int64, err error)
 	// Git is the worktree's git capability, or nil for a directory without git.
 	Git() *git.Repo
 }
@@ -46,6 +50,10 @@ func (w *gitWorkspace) Git() *git.Repo { return w.repo }
 // ErrNotFile is returned for a path that names a directory, device, pipe or socket.
 var ErrNotFile = errors.New("not a regular file")
 
+// ErrChanged is returned by ReadFileChecked when the file checked is not the file opened: a link
+// on the way to it changed in between.
+var ErrChanged = errors.New("the file changed while it was read")
+
 func (w *gitWorkspace) ReadFile(rel string) ([]byte, error) {
 	data, _, err := w.ReadFileLimit(rel, -1)
 	return data, err
@@ -56,6 +64,13 @@ func (w *gitWorkspace) ReadFile(rel string) ([]byte, error) {
 // worktree still work. Only regular files are read: opening a named pipe would block. A negative
 // limit means no limit.
 func (w *gitWorkspace) ReadFileLimit(rel string, limit int64) ([]byte, int64, error) {
+	return w.ReadFileChecked(rel, limit, nil)
+}
+
+// ReadFileChecked resolves rel's symlinks and checks where they lead, then opens the file and
+// makes sure it is the one checked (os.SameFile): a link changed in between can't make it check
+// one file and read another.
+func (w *gitWorkspace) ReadFileChecked(rel string, limit int64, check func(real string) error) ([]byte, int64, error) {
 	if _, err := Resolve(w.repo.Root, rel); err != nil {
 		return nil, 0, err
 	}
@@ -65,6 +80,19 @@ func (w *gitWorkspace) ReadFileLimit(rel string, limit int64) ([]byte, int64, er
 	}
 	defer root.Close()
 	name := filepath.FromSlash(rel)
+	var checked os.FileInfo
+	if check != nil {
+		real, err := w.realPath(rel)
+		if err != nil {
+			return nil, 0, err
+		}
+		if err := check(real); err != nil {
+			return nil, 0, err
+		}
+		if checked, err = os.Stat(filepath.Join(w.repo.Root, filepath.FromSlash(real))); err != nil {
+			return nil, 0, err
+		}
+	}
 	if fi, err := root.Stat(name); err != nil {
 		return nil, 0, err
 	} else if !fi.Mode().IsRegular() {
@@ -82,6 +110,9 @@ func (w *gitWorkspace) ReadFileLimit(rel string, limit int64) ([]byte, int64, er
 	if !fi.Mode().IsRegular() {
 		return nil, 0, ErrNotFile
 	}
+	if checked != nil && !os.SameFile(fi, checked) {
+		return nil, 0, ErrChanged
+	}
 	if limit >= 0 && fi.Size() > limit {
 		return nil, fi.Size(), nil
 	}
@@ -98,6 +129,23 @@ func (w *gitWorkspace) ReadFileLimit(rel string, limit int64) ([]byte, int64, er
 		return nil, int64(len(data)), nil
 	}
 	return data, int64(len(data)), nil
+}
+
+// realPath is rel with its symlinks resolved, relative to the root and slash-separated.
+func (w *gitWorkspace) realPath(rel string) (string, error) {
+	root, err := filepath.EvalSymlinks(w.repo.Root)
+	if err != nil {
+		return "", err
+	}
+	real, err := filepath.EvalSymlinks(filepath.Join(w.repo.Root, filepath.FromSlash(rel)))
+	if err != nil {
+		return "", err
+	}
+	r, err := filepath.Rel(root, real)
+	if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+		return "", ErrOutside
+	}
+	return filepath.ToSlash(r), nil
 }
 
 // Resolve joins a relative path to root, refusing absolute paths and ones that climb out of it.

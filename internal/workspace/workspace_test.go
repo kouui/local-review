@@ -78,3 +78,33 @@ func TestReadFileLimit(t *testing.T) {
 		t.Fatalf("outside: %v", err)
 	}
 }
+
+func TestReadFileCheckedChecksTheFileRead(t *testing.T) {
+	root := t.TempDir()
+	for name, data := range map[string]string{"a.txt": "a", "b.txt": "b", "secret/x.txt": "x"} {
+		os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755)
+		os.WriteFile(filepath.Join(root, name), []byte(data), 0o644)
+	}
+	if err := os.Symlink("secret", filepath.Join(root, "dir")); err != nil {
+		t.Skip(err)
+	}
+	ws := &gitWorkspace{repo: &git.Repo{Root: root}}
+	var saw []string
+	record := func(real string) error { saw = append(saw, real); return nil }
+	if data, _, err := ws.ReadFileChecked("dir/x.txt", 10, record); err != nil || string(data) != "x" || saw[0] != "secret/x.txt" {
+		t.Fatalf("through a link: %q %v %v", data, err, saw)
+	}
+	no := errors.New("no")
+	if _, _, err := ws.ReadFileChecked("dir/x.txt", 10, func(string) error { return no }); err != no {
+		t.Fatalf("refused: %v", err)
+	}
+	// The link changes between the open and the check: what was checked is not what was opened.
+	os.Symlink("a.txt", filepath.Join(root, "link"))
+	swap := func(string) error {
+		os.Remove(filepath.Join(root, "link"))
+		return os.Symlink("b.txt", filepath.Join(root, "link"))
+	}
+	if data, _, err := ws.ReadFileChecked("link", 10, swap); !errors.Is(err, ErrChanged) {
+		t.Fatalf("a swapped link: %q %v", data, err)
+	}
+}

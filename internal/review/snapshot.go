@@ -102,15 +102,14 @@ var ErrNotServed = errors.New("not served")
 // RawFile reads a file for the HTML preview: at a commit (rev, a sha) or in the working tree
 // (rev Worktree). The preview serves what the Snapshot view lists: working-tree reads go through
 // the workspace, which refuses paths and symlinks that leave the worktree, and files git ignores
-// are left out (they may hold secrets, like .env); nothing under .git is served.
+// are left out (they may hold secrets, like .env); nothing under .git is served. Both hold for
+// where a symlink leads, too.
 func (r *Repo) RawFile(p, rev string) ([]byte, error) {
 	if err := cleanPath(p); err != nil {
 		return nil, err
 	}
-	for _, seg := range strings.Split(p, "/") {
-		if strings.EqualFold(seg, ".git") {
-			return nil, ErrNotServed
-		}
+	if inGit(p) {
+		return nil, ErrNotServed
 	}
 	var data []byte
 	var size int64
@@ -118,8 +117,15 @@ func (r *Repo) RawFile(p, rev string) ([]byte, error) {
 		if r.Git.Ignored(p) {
 			return nil, ErrNotServed
 		}
+		// A symlink may lead elsewhere in the worktree: the same rules hold where it leads.
+		served := func(real string) error {
+			if real != p && (inGit(real) || r.Git.Ignored(real)) {
+				return ErrNotServed
+			}
+			return nil
+		}
 		var err error
-		if data, size, err = r.WS.ReadFileLimit(p, MaxRawSize); err != nil {
+		if data, size, err = r.WS.ReadFileChecked(p, MaxRawSize, served); err != nil {
 			return nil, err
 		}
 	} else {
@@ -133,6 +139,16 @@ func (r *Repo) RawFile(p, rev string) ([]byte, error) {
 		return nil, fmt.Errorf("%s is too large to preview", p)
 	}
 	return data, nil
+}
+
+// inGit reports whether a path is in a .git directory (or is one).
+func inGit(p string) bool {
+	for _, seg := range strings.Split(p, "/") {
+		if strings.EqualFold(seg, ".git") {
+			return true
+		}
+	}
+	return false
 }
 
 // blobID is git's object id of a blob with this content.
