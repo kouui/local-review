@@ -93,6 +93,48 @@ func (r *Repo) readAt(p, rev string) (data []byte, size int64, err error) {
 	return data, size, nil
 }
 
+// MaxRawSize is the largest file the HTML preview serves.
+const MaxRawSize = 64 << 20
+
+// ErrNotServed is returned by RawFile for a file the preview doesn't serve.
+var ErrNotServed = errors.New("not served")
+
+// RawFile reads a file for the HTML preview: at a commit (rev, a sha) or in the working tree
+// (rev Worktree). The preview serves what the Snapshot view lists: working-tree reads go through
+// the workspace, which refuses paths and symlinks that leave the worktree, and files git ignores
+// are left out (they may hold secrets, like .env); nothing under .git is served.
+func (r *Repo) RawFile(p, rev string) ([]byte, error) {
+	if err := cleanPath(p); err != nil {
+		return nil, err
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if strings.EqualFold(seg, ".git") {
+			return nil, ErrNotServed
+		}
+	}
+	var data []byte
+	var size int64
+	if rev == Worktree {
+		if r.Git.Ignored(p) {
+			return nil, ErrNotServed
+		}
+		var err error
+		if data, size, err = r.WS.ReadFileLimit(p, MaxRawSize); err != nil {
+			return nil, err
+		}
+	} else {
+		var ok bool
+		var err error
+		if data, size, ok, err = r.Git.RevFile(rev, p, MaxRawSize); err != nil || !ok {
+			return nil, fs.ErrNotExist
+		}
+	}
+	if data == nil && size > MaxRawSize {
+		return nil, fmt.Errorf("%s is too large to preview", p)
+	}
+	return data, nil
+}
+
 // blobID is git's object id of a blob with this content.
 func blobID(data []byte) string {
 	h := sha1.New()

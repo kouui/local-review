@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -32,6 +33,7 @@ import (
 
 	localreview "github.com/kouui/local-review"
 	"github.com/kouui/local-review/internal/hub"
+	"github.com/kouui/local-review/internal/preview"
 	"github.com/kouui/local-review/internal/review"
 	"github.com/kouui/local-review/internal/server"
 	"github.com/kouui/local-review/internal/watch"
@@ -282,19 +284,40 @@ func (c *cli) serve(repo *review.Repo, a *args) error {
 	if !noOpen {
 		c.openBrowser(url)
 	}
-	srv := &http.Server{Handler: server.New(h, localreview.Assets), ReadHeaderTimeout: 10 * time.Second}
+	// The HTML preview has an origin of its own: another port.
+	pln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return fmt.Errorf("cannot listen for the HTML preview: %v", err)
+	}
+	ui := server.New(h, localreview.Assets)
+	ui.Preview = fmt.Sprintf("http://127.0.0.1:%d", pln.Addr().(*net.TCPAddr).Port)
+	script, _ := fs.ReadFile(localreview.Assets, "assets/annotate.js")
+	origins := []string{fmt.Sprintf("http://127.0.0.1:%d", addr.Port), fmt.Sprintf("http://localhost:%d", addr.Port)}
+	if dev := os.Getenv("LOCAL_REVIEW_UI_ORIGIN"); dev != "" {
+		origins = append(origins, dev) // the Vite dev server of `make dev`
+	}
+	servers := []*http.Server{
+		{Handler: ui, ReadHeaderTimeout: 10 * time.Second},
+		{Handler: &preview.Server{Hub: h, Script: script, Origins: origins}, ReadHeaderTimeout: 10 * time.Second},
+	}
 	if c.ready != nil {
 		c.ready(addr.String())
 	}
-	done := make(chan error, 1)
-	go func() { done <- srv.Serve(ln) }()
+	done := make(chan error, 2)
+	go func() { done <- servers[0].Serve(ln) }()
+	go func() { done <- servers[1].Serve(pln) }()
 	select {
 	case err := <-done:
+		for _, srv := range servers {
+			srv.Close()
+		}
 		return err
 	case <-c.ctx.Done():
 		shutdown, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		srv.Shutdown(shutdown)
+		for _, srv := range servers {
+			srv.Shutdown(shutdown)
+		}
 		return nil
 	}
 }

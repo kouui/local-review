@@ -23,6 +23,7 @@ type env struct {
 	hub  *hub.Hub
 	repo *review.Repo
 	port int
+	srv  *Server
 }
 
 func start(t *testing.T) *env {
@@ -34,10 +35,11 @@ func start(t *testing.T) *env {
 	}
 	h := hub.New()
 	h.Add(&hub.App{Repo: repo, Base: "main", Mode: "branch"})
-	srv := httptest.NewServer(New(h, localreview.Assets))
+	s := New(h, localreview.Assets)
+	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close)
 	port := srv.Listener.Addr().(*net.TCPAddr).Port
-	return &env{t: t, url: srv.URL, hub: h, repo: repo, port: port}
+	return &env{t: t, url: srv.URL, hub: h, repo: repo, port: port, srv: s}
 }
 
 func (e *env) do(method, path, body string, header map[string]string) (int, string, http.Header) {
@@ -214,6 +216,32 @@ func TestDiffAndRevisionValidation(t *testing.T) {
 	code, _ = e.post("/api/comments", `{"body":"x","file":"Foo.kt","side":"old","line":1,"old_rev":"--output=`+pwned+`"}`)
 	if _, err := os.Stat(pwned); code != 400 || err == nil {
 		t.Fatalf("old_rev injection: %d", code)
+	}
+}
+
+// Pages in the HTML preview run on an origin of their own: the server answers them (and any other
+// site) no CORS preflight and sends no CORS headers, so they can neither post nor read answers.
+func TestNoCORS(t *testing.T) {
+	e := start(t)
+	origin := map[string]string{"Origin": "http://127.0.0.1:7401", "Access-Control-Request-Method": "POST",
+		"Access-Control-Request-Headers": "x-local-review, content-type"}
+	for _, c := range []struct{ method, path, body string }{
+		{"OPTIONS", "/api/comments", ""}, {"GET", "/api/comments", ""}, {"GET", "/api/meta", ""}, {"GET", "/api/worktrees", ""},
+		{"POST", "/api/comments", `{"body": "x"}`},
+	} {
+		_, _, h := e.do(c.method, c.path, c.body, origin)
+		for k := range h {
+			if strings.HasPrefix(strings.ToLower(k), "access-control-") {
+				t.Errorf("%s %s: %s: %s", c.method, c.path, k, h.Get(k))
+			}
+		}
+	}
+	if code, _, _ := e.do("OPTIONS", "/api/comments", "", origin); code < 400 {
+		t.Fatalf("preflight answered: %d", code)
+	}
+	e.srv.Preview = "http://127.0.0.1:7401"
+	if _, meta := e.get("/api/meta"); meta["preview"] != "http://127.0.0.1:7401" {
+		t.Fatalf("meta: %v", meta)
 	}
 }
 

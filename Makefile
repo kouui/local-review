@@ -24,7 +24,7 @@ web/node_modules/.installed: web/package.json web/package-lock.json
 dev: web/node_modules/.installed
 	go build -o local-review ./cmd/local-review
 	@trap 'kill $$(jobs -p) 2>/dev/null; exit 0' EXIT INT TERM; \
-	(cd "$(DEV_REPO)" && exec "$(CURDIR)/local-review" serve --no-open --port $(DEV_PORT)) & \
+	(cd "$(DEV_REPO)" && LOCAL_REVIEW_UI_ORIGIN=http://127.0.0.1:5173 exec "$(CURDIR)/local-review" serve --no-open --port $(DEV_PORT)) & \
 	LOCAL_REVIEW_BACKEND=http://127.0.0.1:$(DEV_PORT) npm --prefix web run dev -- --host 127.0.0.1 & \
 	wait
 
