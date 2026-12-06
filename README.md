@@ -35,7 +35,15 @@ docs/example/make-example.sh /tmp/tipcalc
 cd /tmp/tipcalc && local-review serve --base main
 ```
 
-The screenshots above are that repo, with a submitted review and agent replies seeded. `node docs/screenshots.mjs` regenerates them (headless Chrome, no packages).
+The screenshots above are that repo, with a submitted review and agent replies seeded. `node docs/screenshots.mjs [path to Chrome]` regenerates them (builds the binary, drives headless Chrome, no packages).
+
+### Snapshot and Diff
+The header switches between two displays:
+
+- **Diff** (the default): review the changes, with comments, in one of the views below.
+- **Snapshot**: browse the files of the working tree (as it is now, untracked files included) or of any commit, branch or tag, read-only, with syntax highlighting. Pick a recent branch, tag or commit from the **Revision** box, or type any revision. Binary files and files over 2 MB are listed but not shown.
+
+![Snapshot: the working tree's files in a tree on the left, one file shown read-only on the right](docs/snapshot.png)
 
 ### Views
 - **All commits vs base**: merge-base(base, HEAD) → working tree. The final result, including uncommitted and untracked files.
@@ -43,6 +51,7 @@ The screenshots above are that repo, with a submitted review and agent replies s
 - **Uncommitted changes**: HEAD → working tree.
 - **Since my last review**: snapshot taken when you last clicked Submit → working tree. Use this to check what the agent changed.
 - **Stack**: one branch of a stacked-PR series against the branch below it, matching what its PR will show. Appears when a `stack.conf` is at the repo root, and is the default when that stack includes the checked-out branch.
+- **Compare with a commit**: any commit, branch or tag → working tree (uncommitted and untracked files included). Type the revision or pick a recent one.
 
 ### Stacks
 `stack.conf` uses the `push-stack` format (the stacked-PR operator tool): `key = value` settings and `tier | branch | title` rows in stack order. Each branch's parent is the row above; the first row's parent is `trunk`.
@@ -113,6 +122,11 @@ local-review chat -m - < answer.md                   # a longer answer from stdi
 
 Markdown renders in chat and comments: code blocks (highlighted), tables, lists, quotes, links.
 
+### Language
+The interface is in Chinese by default; the **中文 / English** switch in the header changes it, and the choice is remembered in the browser. Code, paths, commit messages and comments are shown as they are.
+
+Keyboard: `r` refreshes, `[` and `]` step through commits, `f` shows or hides the file list, `s` toggles side by side, `c` opens the chat; Ctrl/⌘+Enter sends a comment or reply, Escape cancels it.
+
 ### Anchoring
 Each comment stores its line's text plus 3 lines of context either side. When the file changes, the comment follows its line to the new position. If the line itself changed, the comment is marked **outdated** and shows its original context.
 
@@ -143,14 +157,25 @@ Snapshots that no worktree refers to anymore (e.g. the worktree was deleted) are
 `local-review status --hook` prints a one-line reminder only when comments are open or chat messages are unanswered, and prints nothing outside a git repo. It's suitable for a Claude Code `UserPromptSubmit` hook.
 
 ## Syntax highlighting
-Uses highlight.js 11.12.0 (BSD-3-Clause), vendored in `vendor/` and served locally, so it works offline. Each hunk is highlighted as one block, so multi-line comments and strings render correctly. A hunk that starts partway through a block comment can be mis-highlighted; set **Context** to "Full file" to fix that.
+Uses highlight.js 11.12.0 (BSD-3-Clause; its license is served at `/assets/highlight.js-LICENSE.txt`), bundled into the UI and embedded in the binary, so it works offline. Each hunk is highlighted as one block, so multi-line comments and strings render correctly. A hunk that starts partway through a block comment can be mis-highlighted; set **Context** to "Full file" to fix that.
 
 ## Tests
 
 ```sh
 go vet ./... && go test ./...   # the Go version
-node test_highlight.js          # the UI's syntax highlighting
+npm --prefix web ci             # once: the UI's dependencies
+npm --prefix web run check      # the UI's types (svelte-check)
+npm --prefix web test           # the UI's logic: highlighting, markdown, diff rows, i18n (vitest)
+npm --prefix web run e2e        # end to end in Chromium against the real binary (Playwright;
+                                #   first: npx --prefix web playwright install chromium)
 python3 test_local_review.py    # the Python version
 scripts/parity.sh               # the Go and Python versions answer the same requests identically
-scripts/smoke.sh                # the built binary, run from outside the repo, serves the UI on :7400
+scripts/smoke.sh                # the built binary, run from outside the repo with no Node, serves the UI on :7400
 ```
+
+`make test` runs the Go and UI unit tests and type checks; `make e2e` the end-to-end tests.
+
+## Developing the UI
+The UI is a Svelte 5 + TypeScript app in `web/`, built with Vite into `web/dist`, which is committed and embedded in the binary (so `go build` needs no Node). After changing `web/src`, run `make build` (installs the dependencies, rebuilds `web/dist`, builds `./local-review`) and commit `web/dist` with the change; CI fails if it is out of date.
+
+`make dev` runs the Go server on this repo (`DEV_REPO=...` for another, `DEV_PORT=...` for another port) and Vite on http://127.0.0.1:5173/, which reloads on every change and sends the API calls to the Go server.

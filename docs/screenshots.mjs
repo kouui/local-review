@@ -1,6 +1,6 @@
-// Regenerates the README screenshots: builds the example repo (docs/example/make-example.sh), serves
-// it, seeds a submitted review with agent replies and a chat, and captures the UI with headless Chrome over the
-// DevTools protocol. Node 22+ (built-in WebSocket and fetch), no packages.
+// Regenerates the README screenshots: builds the binary and the example repo (docs/example/make-example.sh),
+// serves it, seeds a submitted review with agent replies and a chat, and captures the UI with headless Chrome over the
+// DevTools protocol, with the UI in English. Node 22+ (built-in WebSocket and fetch) and Go, no packages.
 //
 //   node docs/screenshots.mjs [path to Chrome]
 //
@@ -13,29 +13,34 @@ import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const tool = join(here, '..', 'local_review.py');
 const chromePath = process.argv[2] || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const PORT = 7899, CDP_PORT = 9339, WIDTH = 1440, HEIGHT = 900;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const work = mkdtempSync(join(tmpdir(), 'local-review-shots-'));
 const repo = join(work, 'tipcalc');
+const tool = join(work, 'local-review');
+execFileSync('go', ['build', '-o', tool, './cmd/local-review'], {cwd: join(here, '..'), stdio: 'inherit'});
 // Keep the attached-worktree registry out of the real ~/.local-review (children inherit this).
 process.env.LOCAL_REVIEW_HOME = join(work, 'home');
 execFileSync(join(here, 'example', 'make-example.sh'), [repo], {stdio: 'inherit'});
 
 const procs = [];
-const cleanup = () => { procs.forEach(p => p.kill()); rmSync(work, {recursive: true, force: true}); };
+const cleanup = () => {
+  procs.forEach(p => p.kill('SIGKILL'));
+  // Chrome's helpers can still be writing to its profile for a moment; a leftover temp dir is harmless.
+  try { rmSync(work, {recursive: true, force: true, maxRetries: 10}); } catch {}
+};
 process.on('exit', cleanup);
 
-procs.push(spawn('python3', [tool, 'serve', '--base', 'main', '--port', String(PORT), '--no-open'], {cwd: repo, stdio: 'ignore'}));
+procs.push(spawn(tool, ['serve', '--base', 'main', '--port', String(PORT), '--no-open'], {cwd: repo, stdio: 'ignore'}));
 const base = `http://127.0.0.1:${PORT}`;
 await waitFor(() => fetch(`${base}/api/worktrees`).then(r => r.ok));
 
 // A second worktree on the same server: `serve` in it finds the running server and attaches.
 const second = join(work, 'tipcalc-checkout');
 execFileSync('git', ['worktree', 'add', '-q', '-b', 'feature/checkout-tips', second, 'main'], {cwd: repo});
-execFileSync('python3', [tool, 'serve', '--base', 'main', '--port', String(PORT), '--no-open'], {cwd: second, stdio: 'ignore'});
+execFileSync(tool, ['serve', '--base', 'main', '--port', String(PORT), '--no-open'], {cwd: second, stdio: 'ignore'});
 
 // A submitted review: an answered question, an addressed range comment and one still open.
 const post = (path, body) => fetch(base + path, {
@@ -47,13 +52,13 @@ const capped = await ask(calc, 10, 'Is 100% really the cap? People tip more than
 const leftover = await ask(calc, 22, 'Worth a word on why leftover cents go to the *first* shares rather than spreading them?', 19);
 await ask('src/main/kotlin/tips/Split.kt', 8, 'Nit: `shares` could take `percent` too, so callers aren\'t stuck with the default.');
 await post('/api/submit', {});
-const reply = (c, msg, ...flags) => execFileSync('python3', [tool, 'reply', c.id, '-m', msg, ...flags], {cwd: repo});
+const reply = (c, msg, ...flags) => execFileSync(tool, ['reply', c.id, '-m', msg, ...flags], {cwd: repo});
 reply(capped, 'The cap stops a typo like `180` tipping 180%. Happy to raise it to 200 if you\'d rather.');
 reply(leftover, 'It keeps every share within a cent of the others and the order stable, so person 1 always rounds up. Added that to the KDoc.', '--addressed');
 
 // A chat: a question about a range of lines, answered with follow-ups the reviewer can click.
 await post('/api/chat', {body: 'Why work in cents here instead of `BigDecimal`?', ref: {file: calc, side: 'new', start_line: 19, line: 22}});
-execFileSync('python3', [tool, 'chat', '-m', [
+execFileSync(tool, ['chat', '-m', [
   'Cents keep it exact without `BigDecimal`\'s ceremony: every amount is a whole `Long`, so nothing rounds until the split.',
   '',
   '| | Cents (`Long`) | `BigDecimal` |',
@@ -66,11 +71,11 @@ execFileSync('python3', [tool, 'chat', '-m', [
 ].join('\n'), '--suggest', 'Add a KDoc note on why amounts are in cents', '--suggest', 'Leave it as is'], {cwd: repo});
 
 // An agent listening: the chat panel shows "Agent watching" while a watcher's heartbeat is fresh.
-procs.push(spawn('python3', [tool, 'watch'], {cwd: repo, stdio: 'ignore'}));
+procs.push(spawn(tool, ['watch'], {cwd: repo, stdio: 'ignore'}));
 await sleep(2500);
 
 procs.push(spawn(chromePath, ['--headless=new', `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${join(work, 'chrome')}`,
-  '--hide-scrollbars', '--no-first-run', 'about:blank'], {stdio: 'ignore'}));
+  '--hide-scrollbars', '--no-first-run', ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), 'about:blank'], {stdio: 'ignore'}));
 const target = await waitFor(async () => (await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json()).find(t => t.type === 'page'));
 const cdp = await connect(target.webSocketDebuggerUrl);
 await cdp('Emulation.setDeviceMetricsOverride', {width: WIDTH, height: HEIGHT, deviceScaleFactor: 2, mobile: false});
@@ -78,31 +83,48 @@ await cdp('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme
 
 await shoot('screenshot.png', {sideBySide: false, scrollTo: calc});
 await shoot('side-by-side.png', {sideBySide: true, scrollTo: calc});
-// The header's per-kind totals popover, cropped to the top right.
-await shoot('totals.png', {sideBySide: false, focus: '#totals', clip: {x: WIDTH - 720, y: 0, width: 720, height: 170}});
+// The header's per-kind totals popover, cropped around it.
+await shoot('totals.png', {sideBySide: false, focus: '[data-testid="totals"]', clipAround: '[data-testid="totals"]'});
 await shoot('chat.png', {sideBySide: false, scrollTo: calc, chat: true});
 // The worktree switcher at the top of the file tree, shown as an open list (a closed <select> can't be captured
 // open), cropped to the top left of the unscrolled page.
-await shoot('worktrees.png', {sideBySide: false, prepare: `document.querySelector('#worktree').size = 2`,
-  clip: {x: 0, y: 72, width: 300, height: 190}});
+await shoot('worktrees.png', {sideBySide: false, prepare: `document.querySelector('[data-testid="worktree"]').size = 2`,
+  clip: {x: 0, y: 40, width: 300, height: 190}});
+// Snapshot: a file of the working tree, read-only, with the file tree on the left.
+await shoot('snapshot.png', {snapshot: calc});
 console.log('Screenshots written to', here);
 process.exit(0);
 
-async function shoot(name, {sideBySide, scrollTo, focus, clip, chat, prepare}) {
+async function shoot(name, {sideBySide, scrollTo, focus, clip, chat, prepare, snapshot, clipAround}) {
   await cdp('Page.navigate', {url: base});
   await waitFor(() => evaluate(`location.origin === ${JSON.stringify(base)} && document.readyState === 'complete'`));
-  await evaluate(`localStorage.clear(); ${sideBySide ? "localStorage.setItem('lr:side-by-side', '1');" : ''} true`);
-  if (chat) await evaluate(`fetch('/api/meta').then(r => r.json()).then(m => { localStorage.setItem('lr:' + m.root + ':chat', '1'); return true; })`);
+  await evaluate(`localStorage.clear(); localStorage.setItem('lr:lang', 'en'); ${sideBySide ? "localStorage.setItem('lr:side-by-side', '1');" : ''} true`);
+  const pref = (key, value) => evaluate(`fetch('/api/meta').then(r => r.json()).then(m => { localStorage.setItem('lr:' + m.root + ':${key}', '${value}'); return true; })`);
+  if (chat) await pref('chat', '1');
+  if (snapshot) await pref('display', 'snapshot');
   await cdp('Page.navigate', {url: base});
-  await waitFor(() => evaluate(`!document.querySelector('#content').hidden && document.querySelectorAll('.thread').length >= 3`));
+  if (snapshot) {
+    await waitFor(() => evaluate(`!!document.querySelector('aside [data-path=${JSON.stringify(JSON.stringify(snapshot)).slice(1, -1)}]')`));
+    await evaluate(`document.querySelector('aside [data-path=${JSON.stringify(JSON.stringify(snapshot)).slice(1, -1)}]').click(); true`);
+    await waitFor(() => evaluate(`!!document.querySelector('[data-testid="viewer"] tr.ln')`));
+  } else {
+    await waitFor(() => evaluate(`!!document.querySelector('[data-testid="diff-table"]') && document.querySelectorAll('[data-testid="thread"]').length >= 3`));
+  }
   if (scrollTo) await evaluate(`(() => {
-    const file = [...document.querySelectorAll('#diff .file')].find(f => f.querySelector('.fhead')?.textContent.includes(${JSON.stringify(scrollTo.split('/').pop())}));
+    const file = document.querySelector('section.file[data-path=${JSON.stringify(JSON.stringify(scrollTo)).slice(1, -1)}]');
     window.scrollTo(0, file.getBoundingClientRect().top + scrollY - 60);
     return true;
   })()`);
   if (prepare) await evaluate(`${prepare}; true`);
   if (focus) await evaluate(`document.querySelector(${JSON.stringify(focus)}).focus(); true`);
   await sleep(300);
+  if (clipAround) clip = await evaluate(`(() => {
+    const el = document.querySelector(${JSON.stringify(clipAround)});
+    const rects = [el, ...el.querySelectorAll('*')].map(e => e.getBoundingClientRect()).filter(r => r.width);
+    const x = Math.max(0, Math.min(...rects.map(r => r.left)) - 200), y = 0;
+    const right = Math.min(innerWidth, Math.max(...rects.map(r => r.right)) + 240);
+    return {x, y, width: right - x, height: Math.max(...rects.map(r => r.bottom)) + 24};
+  })()`);
   const {data} = await cdp('Page.captureScreenshot', {format: 'png', ...(clip ? {clip: {...clip, scale: 1}} : {})});
   writeFileSync(join(here, name), Buffer.from(data, 'base64'));
 }
