@@ -119,7 +119,8 @@ main { padding: 16px 32px; display: grid; gap: 16px; }
   procs.push(spawn(bin, ['watch'], { cwd: repo, env, stdio: 'ignore' }));
 
   browser = await chromium.launch(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {});
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'dark' });
+  // A Chinese browser, for the Chinese UI the steps below look for.
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'dark', locale: 'zh-CN' });
   const shot = async (name) => {
     await page.waitForTimeout(400); // let marks and scroll positions settle
     await page.screenshot({ path: join(docs, name) });

@@ -1,4 +1,4 @@
-// Chinese, the default. en.ts must have exactly the same keys (a test checks). An entry may be a
+// Chinese. en.ts and ja.ts must have exactly the same keys (a test checks). An entry may be a
 // [one, other] pair, picked by the `n` parameter; `{name}` is filled from the parameters.
 export const zh = {
   loading: '加载中…',
@@ -28,6 +28,7 @@ export const zh = {
   'lang.label': '界面语言',
   'lang.zh': '中文',
   'lang.en': 'English',
+  'lang.ja': '日本語',
 
   'mode.label': '视图',
   'mode.title': '要比较什么',

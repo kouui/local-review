@@ -20,6 +20,9 @@ export default defineConfig({
     screenshot: 'off',
     video: 'off',
     viewport: { width: 1400, height: 900 },
+    // The UI follows the browser's language until the user picks one; the specs find elements by
+    // their Chinese text, so the browser is Chinese (08-i18n.spec.ts tries other languages).
+    locale: 'zh-CN',
     launchOptions: process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {},
   },
 });

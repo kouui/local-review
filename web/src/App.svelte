@@ -1,7 +1,7 @@
 <script lang="ts">
   // Loads the worktree's meta, then hands the page to Shell with its stores.
   import { api } from './lib/api';
-  import { i18n, t } from './lib/i18n/index.svelte';
+  import { htmlLang, i18n, t } from './lib/i18n/index.svelte';
   import { createApp, type App } from './lib/state/app.svelte';
   import Shell from './components/Shell.svelte';
 
@@ -9,7 +9,7 @@
   let error = $state<string | null>(null);
 
   $effect(() => {
-    document.documentElement.lang = i18n.lang === 'zh' ? 'zh-CN' : 'en';
+    document.documentElement.lang = htmlLang(i18n.lang);
   });
 
   api.meta().then(

@@ -1,0 +1,106 @@
+# local-review
+
+[中文](README_cn.md) / [English](README.md) / 日本語
+
+エージェントが書いた変更を、GitHub のプルリクエストのようにブラウザーでレビューできます。あなたがコメントを残したりチャットで質問したりすると、エージェントはコマンドラインからそれを読んで返信します。push は不要、バイナリ 1 つで、実行時に必要なのは `git` だけです。
+
+[![CI](https://github.com/kouui/local-review/actions/workflows/ci.yml/badge.svg)](https://github.com/kouui/local-review/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/kouui/local-review)](https://github.com/kouui/local-review/releases) [![Go](https://img.shields.io/github/go-mod/go-version/kouui/local-review)](go.mod) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+![エージェントが返信したレビュースレッドのある差分と、回答とワンクリックで送れるフォローアップが並ぶチャットパネル（画面は中国語表示。UI はブラウザーの言語に合わせて日本語でも表示されます）](docs/ui.png)
+
+## なぜ local-review か
+
+エージェントがコードを書く速さに、人のレビューは追いつきません。よくあるのは、ターミナルで `git diff` をスクロールしながらファイル名や行番号をエージェントへのプロンプトに打ち直すか、レビュー画面を使うためだけに WIP ブランチを push してプルリクエストを作るかです。**local-review** なら push せずにプルリクエストと同じ画面が使えます。問題の箇所にその場でコメントすれば、エージェントにはファイル・行番号・コードと一緒に届きます。
+
+## クイックスタート
+
+```sh
+# Releases から自分のプラットフォーム用のバイナリ（Linux、macOS。Windows はベストエフォート。amd64、arm64）を
+# PATH の通ったディレクトリに入れます。例: /usr/local/bin（sudo なしなら、PATH に入っている ~/.local/bin）
+curl -fsSL https://github.com/kouui/local-review/releases/download/v0.1.0/local-review_0.1.0_linux_amd64.tar.gz | sudo tar xz -C /usr/local/bin local-review
+# または Go 1.24 以上でビルド
+go install github.com/kouui/local-review/cmd/local-review@latest
+# エージェントが作業しているリポジトリかワークツリーで、レビューページを開きます:
+local-review serve --base main    # --base を省略すると origin/HEAD がベースになります
+```
+
+行にマウスを乗せて **+** をクリックするとコメントできます（ドラッグで複数行）。コメントは **レビューを送信** するまで下書きのままで、送信して初めてエージェントに見えます。スレッドを解決できるのはあなただけです。手頃なリポジトリがなければ、`docs/example/make-example.sh /tmp/tipcalc` で `feature/split-bill` ブランチ付きのサンプルリポジトリを作れます。
+
+## エージェントとつなぐ
+
+次の内容を `CLAUDE.md`（または `AGENTS.md`。シェルコマンドを実行できるエージェントなら何でも従えます）に貼り付けます:
+
+```markdown
+あなたの変更は私が local-review でレビューし、スレッドを解決するのは私だけです。
+`local-review watch` をバックグラウンドで動かし続けてください。1 行出力されるたびに、私が待っています:
+- レビューか返信: `local-review list` を実行して変更を行い、すべてのコメントに
+  `local-review reply <id> -m "..."` で答えてください（コードを変更したら --addressed を付ける）。
+- チャットメッセージ: `local-review chat` を実行し、`local-review chat -m "..."` で答えてください。
+```
+
+Claude Code では、次のフックも `.claude/settings.json` に追加してください。送るプロンプトのたびに、未対応のコメントと未回答のチャットメッセージのリマインダーが付きます（待っているものがないときや、リポジトリの外では何も出力しません）。
+
+```json
+{"hooks": {"UserPromptSubmit": [
+  {"hooks": [{"type": "command", "command": "local-review status --hook"}]}
+]}}
+```
+
+## 仕組み
+
+1. **あなた** がブラウザーでコメントして送信するか、チャットで質問します。内容はすべて、リポジトリの git ディレクトリにある状態ファイルに保存されます。
+2. **エージェント** は `local-review watch` で気付き、`local-review list` か `local-review chat` で読んでコードを編集し、`local-review reply` か `local-review chat -m` で答えます。
+3. **ページ** には数秒で回答が表示されます。スレッドを解決するか、返信してエージェントに差し戻します。
+
+## 機能
+
+- **必要な差分はすべて**: ブランチとベースの比較（未コミット・未追跡のファイルを含む）、コミットごと、未コミットの変更だけ、**前回のレビュー以降**、任意のコミットとの比較、ブランチのスタック（`stack.conf`）。左右に並べた表示、空白の変更を隠す表示、コード / テスト / リソース / プロジェクト別のファイル分類。
+- **行、範囲、ファイル全体、テキスト、HTML 要素にコメント。** コードが変わればコメントも一緒に移動し、コードがなくなれば「古い」と表示されます。
+- **変更についてエージェントとチャット**（コードの引用も可能）。エージェントはワンクリックで送れるフォローアップを提案でき、エージェントが watch しているかどうかもページに表示されます。
+- **スナップショット表示**: 作業ツリーや任意のコミットのファイルをシンタックスハイライト付きで閲覧。**HTML のレンダリングプレビュー** では、要素を選んだりテキストを選択したりしてコメントできます。
+- **その場で編集**: プレーンテキストのエディターとファイル操作（新規作成、名前の変更・移動、コピー、復元できるゴミ箱への削除）。編集や名前の変更をしてもコメントは追従します。
+- **複数のワークツリーを 1 つのサーバーで**: 各ワークツリーで `local-review serve` を実行すると、最初の 1 つがサーバー（ポート 7400）を起動し、残りはそこに加わって切り替えメニューに並びます。
+- ダークモード（システム設定に追従）、中国語・英語・日本語の UI（ブラウザーの言語に追従）、ショートカット（`r` 更新、`[` `]` コミット移動、`f` ファイル、`s` 左右表示、`c` チャット）。
+
+| 表示したページに直接コメント | レビューを離れずにファイルを編集 |
+|---|---|
+| ![HTML プレビュー: 要素へのコメントとテキストへのコメント](docs/html-preview.png) | ![未保存の変更があるエディターと、ファイルツリーのメニュー](docs/editor.png) |
+
+## CLI
+
+| コマンド | 内容 |
+|---|---|
+| `local-review serve --base main --no-open` | このワークツリーのレビューページを提供（`serve` がデフォルトのコマンド） |
+| `local-review watch --once` | レビューの送信、返信、チャットメッセージごとに 1 行出力（`--once`: 最初の 1 件で終了） |
+| `local-review list --all --json` | 未対応のコメントを Markdown か JSON（[schema](docs/schema/comments-v2.schema.json)）で出力。`--all` で返信済みも含める |
+| `local-review reply <id> --addressed -m "Fixed"` | コメントに返信。`--addressed`: コードを変更した。`-m` がなければ標準入力から読む |
+| `local-review chat -m "..." --suggest "Add a test"` | チャットに回答（`-m -` で標準入力から）。`-m` がなければチャットを表示。`--working`: 作業中であることを示す |
+| `local-review status --hook` | コメントの件数。`--hook` を付けると、待っているものがあるときだけリマインダーを出力 |
+| `local-review worktrees` | サーバーが提供中のワークツリー。`local-review detach` でこのワークツリーの提供を停止 |
+| `local-review clean --dry-run` | 解決済みスレッドのアーカイブ、古いスナップショットの削除、提供の停止。`--all --force` ですべて破棄 |
+
+## コードはローカルから出ません
+
+サーバーは 127.0.0.1 だけで待ち受け、外部への通信は一切行いません。コミットも push もしません:
+
+- `<git-dir>/local-review/state.json`: ワークツリーのコメント、レビュー、チャット（同じ場所に `archive.json` と `trash/`）。
+- `refs/local-review/<review-id>`: レビューを送信した時点の作業ツリーのスナップショット。「前回のレビュー以降」の表示に使います（index や stash には触れません）。
+- `~/.local-review/worktrees.json`（または `$LOCAL_REVIEW_HOME`）: サーバーの再起動後に再び提供するワークツリーの一覧。
+
+## 開発
+
+バックエンドは Go（`cmd/`、`internal/`）、UI は `web/` にある Svelte 5 + TypeScript で、`web/dist` にビルドして（コミット済み）バイナリに埋め込みます。
+
+```sh
+make build         # UI と ./local-review をビルド
+make test          # go vet、Go のテスト、UI の型チェックとユニットテスト、リポジトリのチェック
+make e2e           # Playwright の E2E テスト
+make dev           # Go サーバー + Vite のホットリロード（http://127.0.0.1:5173/）
+scripts/smoke.sh   # ビルドしたバイナリで、この README のコマンドをサンプルリポジトリ上で実行
+```
+
+開発の進め方（エージェントの役割分担、PR、レビュー）: [`docs/dev/workflow.md`](docs/dev/workflow.md)。`v*` タグを push すると、goreleaser が全プラットフォーム向けにリリースします。
+
+## ライセンス
+
+[MIT](LICENSE)

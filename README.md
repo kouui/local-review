@@ -1,12 +1,12 @@
 # local-review
 
-English | [中文](README_cn.md)
+[中文](README_cn.md) / English / [日本語](README_jp.md)
 
 Review your agent's changes in the browser like a GitHub pull request: you leave comments or ask in the chat, and the agent reads them and replies from the command line. No push, one binary, and all it needs at runtime is `git`.
 
 [![CI](https://github.com/kouui/local-review/actions/workflows/ci.yml/badge.svg)](https://github.com/kouui/local-review/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/kouui/local-review)](https://github.com/kouui/local-review/releases) [![Go](https://img.shields.io/github/go-mod/go-version/kouui/local-review)](go.mod) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-![A diff with review threads the agent has answered, and the chat panel with an answer and suggested follow-ups (the UI in Chinese, its default; English is one click away)](docs/ui.png)
+![A diff with review threads the agent has answered, and the chat panel with an answer and suggested follow-ups (the UI in Chinese; it follows your browser's language, and English and Japanese are one click away)](docs/ui.png)
 
 ## Why
 
@@ -60,7 +60,7 @@ For Claude Code, also add this hook to `.claude/settings.json`: each prompt you 
 - **Snapshot view** of the working tree or any commit, with syntax highlighting, and a **rendered HTML preview** where you pick an element or select text to comment on.
 - **Edit in place**: a plain-text editor and file operations (new, rename/move, copy, delete to a restorable trash). Comments follow edits and renames.
 - **Many worktrees, one server**: run `local-review serve` in each; the first starts the server (port 7400), the others join it and appear in a switcher.
-- Dark mode (follows your system), Chinese and English UI, shortcuts (`r` refresh, `[` `]` commits, `f` files, `s` side-by-side, `c` chat).
+- Dark mode (follows your system), Chinese, English and Japanese UI (follows your browser's language), shortcuts (`r` refresh, `[` `]` commits, `f` files, `s` side-by-side, `c` chat).
 
 | Comment on a rendered page | Edit files without leaving the review |
 |---|---|

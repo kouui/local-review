@@ -28,6 +28,7 @@ export const en: Dict = {
   'lang.label': 'Interface language',
   'lang.zh': '中文',
   'lang.en': 'English',
+  'lang.ja': '日本語',
 
   'mode.label': 'View',
   'mode.title': 'What to compare',
