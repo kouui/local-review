@@ -1,0 +1,65 @@
+diff --git a/b.bin b/b.bin
+index 88768ef..3e3315e 100644
+Binary files a/b.bin and b/b.bin differ
+diff --git a/gone.txt b/gone.txt
+deleted file mode 100644
+index 286c5f5..0000000
+--- a/gone.txt
++++ /dev/null
+@@ -1 +0,0 @@
+-gone
+diff --git a/keep.txt b/keep.txt
+index de98044..7be73ce 100644
+--- a/keep.txt
++++ b/keep.txt
+@@ -1,3 +1,3 @@
+ a
+-b
++B
+ c
+diff --git a/mode.sh b/mode.sh
+old mode 100644
+new mode 100755
+diff --git a/old.txt b/new.txt
+similarity index 76%
+rename from old.txt
+rename to new.txt
+index b2f931a..055fb11 100644
+--- a/old.txt
++++ b/new.txt
+@@ -2,4 +2,4 @@ one
+ two
+ three
+ four
+-five
++five!
+diff --git a/nonl.txt b/nonl.txt
+index c1b0730..e25f181 100644
+--- a/nonl.txt
++++ b/nonl.txt
+@@ -1 +1 @@
+-x
+\ No newline at end of file
++y
+\ No newline at end of file
+diff --git a/sp ace.txt b/sp ace.txt
+index 45b983b..b023018 100644
+--- a/sp ace.txt	
++++ b/sp ace.txt	
+@@ -1 +1 @@
+-hi
++bye
+diff --git "a/ta\tb.txt" "b/ta\tb.txt"
+index 718f4d2..4ae8ef0 100644
+--- "a/ta\tb.txt"
++++ "b/ta\tb.txt"
+@@ -1 +1 @@
+-t
++u
+diff --git a/é.txt b/é.txt
+new file mode 100644
+index 0000000..cec27a8
+--- /dev/null
++++ b/é.txt
+@@ -0,0 +1 @@
++café �
