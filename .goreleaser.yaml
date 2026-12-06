@@ -1,0 +1,42 @@
+# Release builds: `goreleaser release --clean` on a v* tag (.github/workflows/release.yml); CI
+# runs `goreleaser release --snapshot --clean` to check that every platform builds. web/dist is
+# committed, so the builds need Go only.
+version: 2
+project_name: local-review
+
+builds:
+  - id: local-review
+    main: ./cmd/local-review
+    binary: local-review
+    env:
+      - CGO_ENABLED=0
+    # Linux and macOS are supported; Windows is built on a best-effort basis.
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: local-review
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot+{{ .ShortCommit }}"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^Merge pull request"
