@@ -80,15 +80,7 @@ main { padding: 16px 32px; display: grid; gap: 16px; }
   run('git', ['add', '-A']);
   run('git', ['commit', '-qm', 'Add a landing page']);
 
-  const port = await freePort();
-  const url = `http://127.0.0.1:${port}`;
-  const server = spawn(bin, ['serve', '--no-open', '--base', 'main', '--port', String(port)], { cwd: repo, env, stdio: ['ignore', 'pipe', 'inherit'] });
-  procs.push(server);
-  await new Promise((ok, fail) => {
-    let out = '';
-    server.stdout.on('data', (d) => (out += d) && out.includes('(Ctrl-C to stop)') && ok());
-    server.on('exit', (code) => fail(new Error(`server exited (${code}): ${out}`)));
-  });
+  const url = await serve(repo, env);
 
   // A submitted review of the Kotlin code, answered from the CLI.
   const post = async (path, body) => {
@@ -97,29 +89,30 @@ main { padding: 16px 32px; display: grid; gap: 16px; }
     return r.json();
   };
   const line = (line, body, start_line) => post('/api/comments', { file: CALC, side: 'new', line, body, ...(start_line ? { start_line } : {}) });
-  const cap = await line(10, '100% 真的是上限吗？小额账单上有人会给更多小费。');
-  const cents = await line(22, '为什么多出来的分给*前面*的人，而不是平均分摊？值得写一句说明。', 19);
+  const cap = await line(10, 'Is 100% really the cap? People tip more than that on small bills.');
+  const cents = await line(22, 'Why do the leftover cents go to the *first* people rather than being spread out? Worth a comment.', 19);
   await post('/api/submit', {});
-  cli('reply', cap.id, '-m', '上限是为了防止把 `18` 误输成 `180`。如果你觉得需要，可以放宽到 200。');
-  cli('reply', cents.id, '--addressed', '-m', '这样每份之间最多差一分，而且顺序稳定：第 1 个人总是多付。已在 KDoc 里补充说明。');
+  cli('reply', cap.id, '-m', 'The cap catches `180` typed for `18`. Happy to raise it to 200 if you think it should be.');
+  cli('reply', cents.id, '--addressed', '-m', 'Shares then differ by at most one cent, in a stable order: the first person always pays it. Explained in the KDoc.');
 
   // A chat question about a range of lines, answered with follow-ups to click.
-  await post('/api/chat', { body: '这里为什么用分（`Long`）计算，而不是 `BigDecimal`？', ref: { file: CALC, side: 'new', start_line: 19, line: 22 } });
+  await post('/api/chat', { body: 'Why compute in cents (`Long`) here instead of `BigDecimal`?', ref: { file: CALC, side: 'new', start_line: 19, line: 22 } });
   cli('chat', '-m', [
-    '用分计算可以保持精确：每个金额都是整数 `Long`，拆分之前不会发生舍入。',
+    'Cents keep it exact: every amount is a whole `Long`, so nothing is rounded before the split.',
     '',
-    '| | 分（`Long`） | `BigDecimal` |',
+    '| | Cents (`Long`) | `BigDecimal` |',
     '|---|---|---|',
-    '| 精确 | 是 | 是 |',
-    '| 需要选择舍入模式 | 否 | 是 |',
+    '| Exact | yes | yes |',
+    '| Needs a rounding mode | no | yes |',
     '',
-    '唯一的问题是溢出，但那要超过约 92 万亿美元。',
-  ].join('\n'), '--suggest', '在 KDoc 里说明为什么用分', '--suggest', '保持现状');
+    'The only catch is overflow, past about 92 trillion dollars.',
+  ].join('\n'), '--suggest', 'Explain the cents in the KDoc', '--suggest', 'Leave it as is');
   // An agent watching: the chat panel says so while the watcher's heartbeat is fresh.
   procs.push(spawn(bin, ['watch'], { cwd: repo, env, stdio: 'ignore' }));
 
   browser = await chromium.launch(process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {});
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'dark' });
+  await page.addInitScript(english);
   const shot = async (name) => {
     await page.waitForTimeout(400); // let marks and scroll positions settle
     await page.screenshot({ path: join(docs, name) });
@@ -134,12 +127,12 @@ main { padding: 16px 32px; display: grid; gap: 16px; }
   await calc.evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + scrollY - 60));
   await page.locator('body').press('c');
   await visible(page.getByTestId('chat').getByTestId('suggestion').first());
-  await visible(page.getByTestId('chat').getByText('agent 在线', { exact: true }));
+  await visible(page.getByTestId('chat').getByText('Agent watching', { exact: true }));
   await shot('ui.png');
-  await page.getByRole('button', { name: '关闭 (c)' }).click();
+  await page.getByRole('button', { name: 'Close (c)' }).click();
 
   // 2. The rendered page, with an element comment (picked) and a text comment (selected).
-  await page.getByRole('button', { name: '快照', exact: true }).click();
+  await page.getByRole('button', { name: 'Snapshot', exact: true }).click();
   await page.locator(`aside [data-path="${PAGE}"]`).click();
   const frame = page.frameLocator('[data-testid=preview-frame]');
   await visible(frame.locator('h1'));
@@ -147,12 +140,12 @@ main { padding: 16px 32px; display: grid; gap: 16px; }
   const addComment = async (body) => {
     const form = cards.getByTestId('comment-form');
     await form.locator('textarea').fill(body);
-    await form.getByRole('button', { name: '添加 review 评论' }).click();
+    await form.getByRole('button', { name: 'Add review comment' }).click();
     await form.waitFor({ state: 'detached' });
   };
   await page.getByTestId('pick-element').click();
   await frame.locator('main section').nth(1).locator('p').click();
-  await addComment('能举个例子吗？比如 10 美元分给 3 个人。');
+  await addComment('Could you add an example, like $10 split between 3 people?');
   await page.getByTestId('pick-text').click();
   await frame.locator('p.lead').evaluate((p) => {
     const text = p.firstChild;
@@ -165,15 +158,15 @@ main { padding: 16px 32px; display: grid; gap: 16px; }
     p.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
   });
   await frame.locator('local-review-layer button[data-comment]').click();
-  await addComment('“平分”还是按人头？措辞可以更具体一点。');
-  await page.getByRole('button', { name: /提交 review（\d+）/ }).click();
-  await page.getByTestId('submit-dialog').getByRole('button', { name: '提交 review' }).click();
-  await visible(page.getByText('review 已提交。'));
+  await addComment('Split evenly, or per person? This could be more specific.');
+  await page.getByRole('button', { name: /Submit review \(\d+\)/ }).click();
+  await page.getByTestId('submit-dialog').getByRole('button', { name: 'Submit review' }).click();
+  await visible(page.getByText('Review submitted.'));
   const element = JSON.parse(cli('list', '--json')).find((c) => c.selector?.type === 'html-element');
-  cli('reply', element.id, '--addressed', '-m', '已加上例子：10 美元分给 3 人，是 3.34、3.33、3.33。');
-  await visible(cards.getByText('已加上例子'));
+  cli('reply', element.id, '--addressed', '-m', 'Added one: $10.00 between 3 is 3.34, 3.33 and 3.33.');
+  await visible(cards.getByText('Added one'));
   // The agent's reply raises the "comments changed" banner; it has nothing to reload here.
-  await page.getByRole('button', { name: '关闭', exact: true }).click();
+  await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
   await shot('html-preview.png');
 
   // 3. The editor, with an unsaved edit, on a file of the working tree.
@@ -192,6 +185,24 @@ main { padding: 16px 32px; display: grid; gap: 16px; }
   await browser?.close();
 }
 process.exit(0);
+
+/** Serves the repo at cwd on a free port; resolves to the server's URL once it listens. */
+async function serve(cwd, env) {
+  const port = await freePort();
+  const server = spawn(bin, ['serve', '--no-open', '--base', 'main', '--port', String(port)], { cwd, env, stdio: ['ignore', 'pipe', 'inherit'] });
+  procs.push(server);
+  await new Promise((ok, fail) => {
+    let out = '';
+    server.stdout.on('data', (d) => (out += d) && out.includes('(Ctrl-C to stop)') && ok());
+    server.on('exit', (code) => fail(new Error(`server exited (${code}): ${out}`)));
+  });
+  return `http://127.0.0.1:${port}`;
+}
+
+/** An init script: the UI in English (it defaults to Chinese), as the README is in English. */
+function english() {
+  localStorage.setItem('lr:lang', 'en');
+}
 
 function freePort() {
   return new Promise((ok, fail) => {
