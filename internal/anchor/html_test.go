@@ -100,11 +100,37 @@ func TestFindElement(t *testing.T) {
 			14, 14, "", true, true},
 		{"its text changed completely", enter, strings.Replace(site, "Enter the bill below.", "Type an amount.", 1), 0, 0, "", false, false},
 		{"deleted", enter, strings.Replace(site, "    <p>Enter the bill below.</p>\n", "", 1), 0, 0, "", false, false},
+		{"inline markup added", enter, strings.Replace(site, "Enter the bill below.", "Enter the <b>bill below</b>.", 1),
+			14, 14, "body > main > p:nth-of-type(2)", false, true},
 		{"its image changed", logo, strings.Replace(site, "img/logo.png", "img/logo.svg", 1), 0, 0, "", false, false},
 	} {
 		f, ok := Find(&Selector{Type: TypeHTMLElement, Element: c.e}, NewContent(c.src))
 		if ok != c.ok || f.Start != c.start || f.End != c.end || f.CSS != c.css || f.ByText != c.byText {
 			t.Errorf("%s: got %+v %v", c.name, f, ok)
+		}
+	}
+}
+
+// An element's text is its text nodes' together: tags between words add no space.
+func TestFingerprintIsTheTextAsShown(t *testing.T) {
+	src := "<p>Hello <b>world</b>.</p>\n<div><span>a</span>\n  <span>b</span><script>x</script>c</div>\n<p>" + strings.Repeat("ab <i>c</i>d ", 20) + "</p>"
+	for css, want := range map[string]string{
+		"body > p:nth-of-type(1)": "Hello world.",
+		"body > div":              "a bc",
+		"body > p:nth-of-type(2)": strings.Repeat("ab cd ", 14)[:80],
+	} {
+		if e := mustElement(t, src, css); e.Text != want {
+			t.Errorf("%s: %q, want %q", css, e.Text, want)
+		}
+	}
+	// Fingerprints stored by the earlier rule, with a space for each tag, still match.
+	for css, old := range map[string]string{
+		"body > p:nth-of-type(1)": "Hello world .",
+		"body > p:nth-of-type(2)": strings.Repeat("ab c d ", 12)[:80],
+	} {
+		f, ok := Find(&Selector{Type: TypeHTMLElement, Element: &Element{CSS: css, Tag: "p", Text: old}}, NewContent(src))
+		if !ok || f.ByText || f.CSS != css {
+			t.Errorf("%s by %q: %+v %v", css, old, f, ok)
 		}
 	}
 }

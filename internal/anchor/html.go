@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/net/html"
@@ -475,24 +476,32 @@ func (p *page) query(css string) *html.Node {
 }
 
 // fingerprint is an element's text as the page shows it, with runs of whitespace as one space,
-// cut to FingerprintLen characters. An element without text (an image, say) is known by its
+// cut to FingerprintLen characters (the annotation script's rule too). An element without text (an image, say) is known by its
 // first descriptive attribute instead.
 func (p *page) fingerprint(e *html.Node) string {
 	if fp, ok := p.fps[e]; ok {
 		return fp
 	}
+	// The text of its text nodes put together, as textContent has it, then each run of
+	// whitespace as one space: tags between words don't add spaces ("Hello <b>world</b>.").
 	var b strings.Builder
+	n, space := 0, false
 	var walk func(*html.Node) bool
 	walk = func(x *html.Node) bool {
 		for c := x.FirstChild; c != nil; c = c.NextSibling {
 			switch {
 			case c.Type == html.TextNode:
-				for _, f := range strings.Fields(c.Data) {
-					if b.Len() > 0 {
-						b.WriteByte(' ')
+				for _, r := range c.Data {
+					if unicode.IsSpace(r) {
+						space = n > 0
+						continue
 					}
-					b.WriteString(f)
-					if utf8.RuneCountInString(b.String()) >= FingerprintLen {
+					if space {
+						b.WriteByte(' ')
+						n, space = n+1, false
+					}
+					b.WriteRune(r)
+					if n++; n >= FingerprintLen {
 						return false
 					}
 				}
@@ -574,13 +583,13 @@ func (p *page) findElement(e *Element) (Found, bool) {
 		start, end := p.lines(s)
 		return Found{Start: start, End: end, From: s.from, To: s.to, CSS: p.cssPath(n)}, true
 	}
-	if n := p.query(e.CSS); n != nil && strings.EqualFold(n.Data, e.Tag) && p.fingerprint(n) == e.Text {
+	if n := p.query(e.CSS); n != nil && strings.EqualFold(n.Data, e.Tag) && sameText(e.Text, p.fingerprint(n)) {
 		return at(n)
 	}
 	var best *html.Node
 	bestScore := -1
 	for _, n := range p.order {
-		if !strings.EqualFold(n.Data, e.Tag) || p.fingerprint(n) != e.Text {
+		if !strings.EqualFold(n.Data, e.Tag) || !sameText(e.Text, p.fingerprint(n)) {
 			continue
 		}
 		if score := commonPrefix(p.cssPath(n), e.CSS); score > bestScore {
@@ -596,6 +605,19 @@ func (p *page) findElement(e *Element) (Found, bool) {
 	}
 	return Found{}, false
 }
+
+// sameText reports whether a stored fingerprint is an element's now: the same text, whitespace
+// aside. Fingerprints made before whitespace was counted over the whole element have a space
+// where a tag was ("Hello world ." for "Hello <b>world</b>."), and so may stop sooner when cut.
+func sameText(stored, now string) bool {
+	if stored == now {
+		return true
+	}
+	a, b := noSpace(stored), noSpace(now)
+	return a == b || (utf8.RuneCountInString(stored) == FingerprintLen && strings.HasPrefix(b, a))
+}
+
+func noSpace(s string) string { return strings.Join(strings.Fields(s), "") }
 
 // PageQuote turns a quote of a page's text, as the browser shows it (selected on the rendered
 // page), into the quote of its source in the HTML file.

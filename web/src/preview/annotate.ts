@@ -160,8 +160,18 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
     }
   }
 
+  // An element's text, as the server's fingerprint has it (internal/anchor): its text nodes put
+  // together, leaving out what the page doesn't show, then each run of whitespace as one space.
   const fingerprint = (el: Element) => {
-    const t = (el.textContent ?? '').split(/\s+/).filter(Boolean).join(' ');
+    let raw = '';
+    const walk = (n: Node) => {
+      for (const c of n.childNodes) {
+        if (c.nodeType === Node.TEXT_NODE) raw += (c as Text).data;
+        else if (c instanceof Element && !UNSHOWN.has(c.localName)) walk(c);
+      }
+    };
+    walk(el);
+    const t = raw.split(/\s+/).filter(Boolean).join(' ');
     return t.length > 80 ? `${t.slice(0, 80)}…` : t;
   };
 
