@@ -171,7 +171,7 @@
   {:else}
     <div class="note frame">{t('preview.unavailable')}</div>
   {/if}
-  <div class="cards" bind:this={cards} data-testid="preview-cards">
+  <div class="cards" bind:this={cards} data-testid="preview-cards" style={__BADGE_VARS__}>
     {#each forms as form (form)}<CommentForm fileKey={path} {form} />{/each}
     {#each items as { c, at }, k (c.id)}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -199,11 +199,12 @@
   .card.flash { animation: flash .5s ease-in-out 3; }
   @keyframes flash { 50% { background: rgba(255, 140, 0, .25); } }
   .num { position: absolute; left: 0; top: 10px; min-width: 22px; height: 20px; padding: 0 5px; border: none; border-radius: 10px;
-         background: #d4a72c; color: #fff; font-size: 11px; font-weight: 600; line-height: 20px; text-align: center; cursor: pointer; }
+         background: var(--badge-bg); color: var(--badge-fg); font-size: 11px; font-weight: 600; line-height: 20px; text-align: center; cursor: pointer; }
   .num:disabled { cursor: default; }
   .num:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .num.draft { background: var(--draft); }
-  .num.off { background: var(--faint); }
+  /* The same colours as the page's badges (src/preview/badges.ts), set on .cards above. */
+  .num.draft { background: var(--badge-draft-bg); color: var(--badge-draft-fg); }
+  .num.off { background: var(--badge-off-bg); color: var(--badge-off-fg); }
   .missing { display: block; margin-top: 6px; }
   /* The column is narrow: the form's hint goes above its buttons. */
   .cards :global(.cform .btns) { flex-wrap: wrap; }

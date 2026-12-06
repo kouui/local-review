@@ -216,6 +216,7 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
       + 'width: 0 !important; height: 0 !important; z-index: 2147483647 !important; display: block !important; overflow: visible !important;');
     const root = layerHost.attachShadow({ mode: 'open' });
     root.innerHTML = `<style>
+      section { ${__BADGE_VARS__} }
       div { position: absolute; box-sizing: border-box; pointer-events: none; border-radius: 3px; }
       .mark { border: 2px solid #d4a72c; background: rgba(212, 167, 44, .12); }
       .mark.draft { border-color: #8250df; background: rgba(130, 80, 223, .10); }
@@ -229,10 +230,11 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
       button { position: absolute; pointer-events: auto; font: 500 12px/1 system-ui, sans-serif; padding: 6px 10px;
                border-radius: 6px; border: none; background: #0969da; color: #fff; cursor: pointer;
                box-shadow: 0 2px 6px rgba(0, 0, 0, .3); }
-      button.badge { min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: #d4a72c;
+      button.badge { min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px;
+               background: var(--badge-bg); color: var(--badge-fg);
                font: 600 11px/20px system-ui, sans-serif; text-align: center; transform: translate(-60%, -60%);
                box-shadow: 0 1px 3px rgba(0, 0, 0, .3); }
-      button.badge.draft { background: #8250df; }
+      button.badge.draft { background: var(--badge-draft-bg); color: var(--badge-draft-fg); }
       button:focus-visible { outline: 2px solid #0969da; outline-offset: 2px; }
     </style><section></section>`;
     document.documentElement.appendChild(layerHost);

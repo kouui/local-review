@@ -138,12 +138,22 @@ test('the page renders with its CSS, image and script, and takes element comment
   await expect(card(page, id).locator('.num')).toHaveText('1');
   await expect.poll(() => markOn(frame, id, 'section p >> nth=0')).toBe(true);
   await expect(frame.locator(`local-review-layer [data-badge="${id}"]`)).toHaveText('1');
+  // A draft's number is white on purple, on the page and on its card (src/preview/badges.ts).
+  for (const num of [frame.locator(`local-review-layer [data-badge="${id}"]`), card(page, id).locator('.num')]) {
+    await expect(num).toHaveCSS('background-color', 'rgb(130, 80, 223)');
+    await expect(num).toHaveCSS('color', 'rgb(255, 255, 255)');
+  }
 
   await page.getByRole('button', { name: /提交 review（\d+）/ }).click();
   await page.getByTestId('submit-dialog').getByRole('button', { name: '提交 review' }).click();
   await expect(page.getByText('review 已提交。')).toBeVisible();
   expect(cli(['list'])).toContain(`## ${id} · open · ${PAGE} body > main > section > p:nth-of-type(1) "${shortQuote(ENTER)}"\n`);
   expect(cli(['list'])).toContain(`> 18 |       <p>${ENTER}</p>`);
+  // A published comment's number is dark on gold.
+  for (const num of [frame.locator(`local-review-layer [data-badge="${id}"]`), card(page, id).locator('.num')]) {
+    await expect(num).toHaveCSS('background-color', 'rgb(212, 167, 44)');
+    await expect(num).toHaveCSS('color', 'rgb(31, 35, 40)');
+  }
 
   // A click on its card shows it on the page; a click on its badge shows its card.
   await frame.locator('h1').evaluate(() => scrollTo(0, 0));
