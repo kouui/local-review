@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/kouui/local-review/internal/git"
@@ -305,5 +306,34 @@ func TestCopyAllAcrossDisks(t *testing.T) {
 	}
 	if strings.Contains(got["l"], src) {
 		t.Error("a relative link became absolute")
+	}
+}
+
+func TestMoveAcrossDisksKeepsACompleteCopy(t *testing.T) {
+	// Removing the original after the copy fails partway (a folder in it can't be written): the
+	// copy is all that is left of the removed part, so it is kept and the error says so.
+	t.Cleanup(func() { rename, removeAll = os.Rename, os.RemoveAll })
+	rename = func(src, dst string) error {
+		return &os.LinkError{Op: "rename", Old: src, New: dst, Err: syscall.EXDEV}
+	}
+	removeAll = func(p string) error {
+		if strings.HasSuffix(p, "src") {
+			os.Remove(filepath.Join(p, "x.txt"))
+			return &fs.PathError{Op: "unlinkat", Path: filepath.Join(p, "d"), Err: syscall.EACCES}
+		}
+		return os.RemoveAll(p)
+	}
+	src := filepath.Join(t.TempDir(), "src")
+	for p, s := range map[string]string{"x.txt": "x", "d/y.txt": "y"} {
+		p = filepath.Join(src, p)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(s), 0o644)
+	}
+	dst := filepath.Join(t.TempDir(), "dst")
+	if err := move(src, dst); !errors.Is(err, ErrPartlyMoved) || !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("move with the original partly left: %v", err)
+	}
+	if got := snapshot(t, dst); got["x.txt"] != "x" || got["d/y.txt"] != "y" {
+		t.Errorf("the copy wasn't kept: %v", got)
 	}
 }

@@ -27,6 +27,9 @@ var (
 	ErrInvalidPath = errors.New("invalid path")
 	// ErrGitDir is returned for a path in a .git directory (or one whose symlinks lead there).
 	ErrGitDir = errors.New("the .git directory is off limits")
+	// ErrPartlyMoved is returned by MoveOut and MoveIn when the entry was copied to another disk
+	// in full but some of the original could not be removed: the copy is complete and is kept.
+	ErrPartlyMoved = errors.New("moved, but some of the original could not be removed")
 )
 
 // Clean checks a slash-separated path from a request and returns it cleaned: relative, inside
@@ -439,18 +442,25 @@ func (w *gitWorkspace) MoveIn(src, rel string) error {
 	return move(src, e.abs())
 }
 
+// Stand-ins for tests, which can't put the two ends of a move on different disks.
+var rename, removeAll = os.Rename, os.RemoveAll
+
 // move renames src to dst, or copies and removes it when they are on different disks (the
-// state directory of a linked worktree may be on another one).
+// state directory of a linked worktree may be on another one). A copy that fails is removed; a
+// complete copy is kept when removing src fails (ErrPartlyMoved), as src may be partly gone.
 func move(src, dst string) error {
-	err := os.Rename(src, dst)
+	err := rename(src, dst)
 	if !errors.Is(err, syscall.EXDEV) {
 		return err
 	}
 	if err := copyAll(src, dst); err != nil {
-		os.RemoveAll(dst)
+		removeAll(dst)
 		return err
 	}
-	return os.RemoveAll(src)
+	if err := removeAll(src); err != nil {
+		return fmt.Errorf("%w: %w", ErrPartlyMoved, err)
+	}
+	return nil
 }
 
 // copyAll copies a file, link or directory between two absolute paths, links as links.

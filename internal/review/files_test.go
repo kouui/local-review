@@ -2,6 +2,7 @@ package review
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -268,6 +269,45 @@ func TestDeleteAndRestore(t *testing.T) {
 	if out := must[string](t)(f.repo.Clean(CleanOptions{})); strings.Contains(out, "trash") {
 		t.Errorf("clean mentions an empty trash: %q", out)
 	}
+}
+
+// partlyMoved moves an entry out as a move to another disk does when removing the original fails
+// partway: the copy is complete, but some of the original is still there.
+type partlyMoved struct {
+	workspace.Workspace
+	left string
+}
+
+func (w partlyMoved) MoveOut(rel, dst string) error {
+	if err := w.Workspace.MoveOut(rel, dst); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(w.left), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(w.left, []byte("# B\n"), 0o644); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: unlinkat %s: permission denied", workspace.ErrPartlyMoved, w.left)
+}
+
+func TestDeleteKeepsACompleteCopyWhenTheOriginalIsPartlyLeft(t *testing.T) {
+	f := setup(t)
+	f.Write("docs/a.md", "# A\n")
+	f.Write("docs/sub/b.md", "# B\n")
+	f.repo.WS = partlyMoved{f.repo.WS, filepath.Join(f.Dir, "docs", "sub", "b.md")}
+	if _, err := f.repo.Delete("docs"); !errors.Is(err, workspace.ErrPartlyMoved) {
+		t.Fatalf("delete with the original partly left: %v", err)
+	}
+	// docs/a.md is gone from the worktree: the trash must still hold it.
+	trash := must[[]TrashItem](t)(f.repo.Trash())
+	if len(trash) != 1 {
+		t.Fatalf("the trash lost the complete copy: %v", trash)
+	}
+	os.RemoveAll(filepath.Join(f.Dir, "docs"))
+	must[*TrashItem](t)(f.repo.Restore(trash[0].ID))
+	eq(t, f.read("docs/a.md"), "# A\n")
+	eq(t, f.read("docs/sub/b.md"), "# B\n")
 }
 
 func TestCopyAndCreate(t *testing.T) {

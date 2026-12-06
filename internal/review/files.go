@@ -250,7 +250,11 @@ func (r *Repo) Delete(p string) (*TrashItem, error) {
 		err = r.WS.MoveOut(p, filepath.Join(dir, "entry"))
 	}
 	if err != nil {
-		os.RemoveAll(dir)
+		// A complete copy whose original is partly removed stays in the trash, to be restored
+		// once what is left of the original is out of the way.
+		if !errors.Is(err, workspace.ErrPartlyMoved) {
+			os.RemoveAll(dir)
+		}
 		return nil, err
 	}
 	return item, nil
