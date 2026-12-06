@@ -42,6 +42,7 @@ const files: Record<string, string | Buffer> = {
   'site/css/site.css': 'body { font-family: sans-serif; margin: 24px; }\nh1 { color: rgb(0, 100, 0); }\nsection { border: 1px solid #ccc; padding: 4px 12px; }\n',
   'site/js/app.js': "addEventListener('DOMContentLoaded', () => {\n  document.getElementById('js-status').textContent = 'Scripts ran.';\n});\n",
   'site/img/logo.png': png,
+  'site/notes.txt': 'Notes on the tip calculator.\n',
 };
 const ENTER = 'Enter the bill, pick a percentage, and share the total.';
 
@@ -226,6 +227,38 @@ test('the source view shows the same threads, an element under its lines', async
   await expect(under.locator('.loc')).toHaveText(`body > main > section > p:nth-of-type(1) "${shortQuote(ENTER)}"`);
   await page.getByTestId('render-toggle').getByRole('button', { name: '渲染' }).click();
   await expect(cards).toHaveCount(2);
+});
+
+test('a link to another file of the tree opens that file, whatever its kind', async ({ page }) => {
+  const frame = await preview(page);
+  const link = async (href: string) => {
+    await frame.locator('body').evaluate((b, h) => {
+      const a = document.createElement('a');
+      a.href = h;
+      a.id = 'lr-link';
+      a.textContent = 'link';
+      b.prepend(a);
+    }, href);
+    await frame.locator('#lr-link').click();
+  };
+  const file = page.getByTestId('snap-file');
+  await link('notes.txt');
+  await expect(file).toHaveAttribute('data-path', 'site/notes.txt');
+  await expect(page.getByTestId('viewer')).toContainText('Notes on the tip calculator.');
+  await expect(page.getByTestId('preview-frame')).toHaveCount(0);
+
+  await page.locator(`aside [data-path="${PAGE}"]`).click();
+  await expect(frame.locator('h1')).toHaveText('Tip calculator');
+  await link('img/logo.png');
+  await expect(file).toHaveAttribute('data-path', 'site/img/logo.png');
+
+  // A file the tree doesn't have: the page stays, and says so.
+  await page.locator(`aside [data-path="${PAGE}"]`).click();
+  await expect(frame.locator('h1')).toHaveText('Tip calculator');
+  await link('missing.txt');
+  await expect(page.getByTestId('preview-nofile')).toContainText('site/missing.txt');
+  await expect(file).toHaveAttribute('data-path', PAGE);
+  await expect(frame.locator('h1')).toHaveText('Tip calculator');
 });
 
 test('an older revision is a read-only preview', async ({ page }) => {

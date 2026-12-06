@@ -376,6 +376,25 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
       draw();
     });
   });
+  // A link to another file of the same tree and revision: the UI opens that file, whatever kind of
+  // file it is (only an HTML page would tell the UI where the frame went), so the frame stays.
+  // Clicks the page handled itself, and ones meant for another tab or a download, are left alone.
+  window.addEventListener('click', (e) => {
+    if (!ui || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || inLayer(e)) return;
+    const a = e.target instanceof Element ? e.target.closest('a[href], area[href]') : null;
+    const target = a?.getAttribute('target');
+    if (!a || (target && target !== '_self') || a.hasAttribute('download')) return;
+    let url: URL;
+    try {
+      url = new URL(a.getAttribute('href')!, document.baseURI);
+    } catch {
+      return;
+    }
+    const root = location.pathname.split('/').slice(0, 4).join('/') + '/';
+    if (url.origin !== location.origin || !url.pathname.startsWith(root) || url.pathname === location.pathname) return;
+    e.preventDefault();
+    post({ type: 'go', path: url.pathname });
+  });
   addEventListener('resize', redraw);
   addEventListener('load', redraw);
   addEventListener('DOMContentLoaded', () => {

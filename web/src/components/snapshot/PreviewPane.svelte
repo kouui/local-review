@@ -24,6 +24,8 @@
   /** Marks the page couldn't find, and the page it is on when that isn't this file. */
   let missing = $state<string[]>([]);
   let elsewhere = $state<string | null>(null);
+  /** A link on the page led to a file the tree doesn't have. */
+  let noFile = $state<string | null>(null);
   let flashed = $state<string | null>(null);
 
   const path = $derived(content.path);
@@ -61,6 +63,7 @@
 
   function onLoad() {
     loaded = true;
+    noFile = null;
     sendState();
   }
 
@@ -71,16 +74,31 @@
     if (m.type === 'page') onPage(m.path, m.missing);
     else if (m.type === 'pick') onPick(m.pick);
     else if (m.type === 'open') openCard(m.id);
+    else if (m.type === 'go') onGo(m.path);
+  }
+
+  /** The tree path of a preview URL's path, or null for one outside this tree and revision. */
+  function treePath(at: string): string | null {
+    const here = new URL(root).pathname;
+    if (!at.startsWith(here)) return null;
+    const rel = at.slice(here.length).split('/').map(decodeURIComponent).join('/');
+    return rel === '' || rel.endsWith('/') ? `${rel}index.html` : rel;
   }
 
   /** The page took the state. A link may have led to another file: show that one instead. */
   function onPage(at: string, notFound: string[]) {
     missing = notFound;
-    const here = new URL(root).pathname;
-    const rel = at.startsWith(here) ? at.slice(here.length).split('/').map(decodeURIComponent).join('/') : null;
+    const rel = treePath(at);
     if (rel === path) elsewhere = null;
     else if (rel && snap.tree?.files.includes(rel)) void snap.open(rel);
     else elsewhere = rel ?? at;
+  }
+
+  /** A link on the page to another file of the tree: open it here, as any file is opened. */
+  function onGo(at: string) {
+    const rel = treePath(at);
+    if (rel && rel !== path && snap.tree?.files.includes(rel)) void snap.open(rel);
+    else if (rel !== path) noFile = rel ?? at;
   }
 
   function onPick(p: Pick) {
@@ -139,6 +157,7 @@
   </label>
 </div>
 {#if elsewhere}<div class="note" data-testid="preview-elsewhere">{t('preview.elsewhere', { path: elsewhere })}</div>{/if}
+{#if noFile}<div class="note" data-testid="preview-nofile">{t('preview.noFile', { path: noFile })}</div>{/if}
 <div class="pv">
   {#if src}
     <!-- A new page for each content read (a refresh, an edit): the page's files may have changed too. -->

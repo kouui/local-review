@@ -215,6 +215,7 @@ export const zh = {
   'preview.empty': '还没有评论。点"选元素"或"选文字"，在页面上添加。',
   'preview.notOnPage': '页面上找不到',
   'preview.elsewhere': '预览已离开这个文件（{path}），页面上不显示评论。',
+  'preview.noFile': '{path} 不是这个版本里的文件。',
   'preview.unavailable': '预览服务器不可用。',
   'preview.frameTitle': '{path} 的渲染预览',
 } satisfies Record<string, string | [string, string]>;

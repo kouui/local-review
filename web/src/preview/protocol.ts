@@ -42,4 +42,6 @@ export type FromPage =
   | { lr: 1; type: 'page'; path: string; missing: string[] }
   | { lr: 1; type: 'pick'; pick: Pick }
   /** A mark's badge was clicked. */
-  | { lr: 1; type: 'open'; id: string };
+  | { lr: 1; type: 'open'; id: string }
+  /** A link to another file of the tree was clicked (the frame didn't follow it). */
+  | { lr: 1; type: 'go'; path: string };
