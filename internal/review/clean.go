@@ -109,8 +109,9 @@ type CleanOptions struct {
 	All, Force, DryRun bool
 }
 
-// Clean archives resolved threads (all threads with All) to archive.json and drops every
-// snapshot but the latest (all of them with All). It returns the line to print.
+// Clean archives resolved threads (all threads with All) to archive.json, drops every snapshot
+// but the latest (all of them with All) and empties the trash of deleted files. It returns what
+// to print.
 func (r *Repo) Clean(o CleanOptions) (string, error) {
 	archivePath := r.Store.ArchivePath()
 	var dropped []*Comment
@@ -188,12 +189,25 @@ func (r *Repo) Clean(o CleanOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	trashed, err := r.EmptyTrash(o.DryRun)
+	if err != nil {
+		return "", err
+	}
 	verb := "Removed"
 	if o.DryRun {
 		verb = "Would remove"
 	}
-	return fmt.Sprintf("%s %d thread(s) (archived to %s), %d old snapshot(s), %d orphaned snapshot(s).",
-		verb, len(dropped), archivePath, len(dropReviews), len(orphans)), nil
+	out := fmt.Sprintf("%s %d thread(s) (archived to %s), %d old snapshot(s), %d orphaned snapshot(s).",
+		verb, len(dropped), archivePath, len(dropReviews), len(orphans))
+	if trashed > 0 {
+		// A line of its own, only when there was something in the trash: the first line reads as it always has.
+		verb = "Emptied"
+		if o.DryRun {
+			verb = "Would empty"
+		}
+		out += fmt.Sprintf("\n%s the trash: %d deleted file(s) or folder(s) gone for good.", verb, trashed)
+	}
+	return out, nil
 }
 
 // appendArchive adds comments to archive.json. An archive that exists but can't be read is an

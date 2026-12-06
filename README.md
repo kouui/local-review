@@ -41,11 +41,20 @@ The screenshots above are that repo, with a submitted review and agent replies s
 The header switches between two displays:
 
 - **Diff** (the default): review the changes, with comments, in one of the views below.
-- **Snapshot**: browse the files of the working tree (as it is now, untracked files included) or of any commit, branch or tag, read-only, with syntax highlighting. Pick a recent branch, tag or commit from the **Revision** box, or type any revision. Binary files and files over 2 MB are listed but not shown.
+- **Snapshot**: browse the files of the working tree (as it is now, untracked files included) or of any commit, branch or tag, with syntax highlighting. Pick a recent branch, tag or commit from the **Revision** box, or type any revision. Binary files and files over 2 MB are listed but not shown. A commit's files are read-only; the working tree's can be changed (see below).
 
 Comment in the Snapshot view as in the diff: hover a line and click **+**, drag across lines or shift-click for a range, and choose **Add review comment** or **Ask in chat**. **Comment on file** (above the file) comments on the whole file, which works for any file, binary or not. So you can comment on files the diff doesn't show. A comment on the working tree shows in both displays: in the Snapshot view on its line, and in the diff on the new side (or under **Comments not shown in this diff** when that file isn't in the view). A comment on a commit's file stays on that commit (see [Anchoring](#anchoring)).
 
 ![Snapshot: the working tree's files in a tree on the left, one file shown read-only on the right](docs/snapshot.png)
+
+**Files and the editor** (the working tree only; a commit's snapshot and the Diff view offer neither):
+
+- Right-click the file tree for **New file**, **New folder**, **Rename or move** (F2; type a path in another folder to move), **Copy** and **Paste** (Ctrl/⌘+C and V; a taken name becomes `name (copy).ext`) and **Delete** (Del, after a confirmation). Drag a file or folder onto a folder to move it. Deleted files go to the **Trash** (above the tree), where they can be restored; `local-review clean` empties it.
+- **Edit** opens the file shown in a plain-text editor with line numbers (no highlighting); Ctrl/⌘+S saves. Unsaved edits are marked, and the browser asks before the page is left. If the file changed on disk since it was opened (the agent edited it), saving asks whether to **reload** it or **overwrite** it. Files over 2 MB, binary files, and text that isn't UTF-8 or mixes line endings are read-only.
+- Comments follow: a save moves them to where their text is now, a rename or move takes them to the new path (`list` shows it), and a deleted file's comments are outdated until it is restored.
+- When files change on disk (the agent, another editor), the tree and the open file say so, with a button to read them again.
+
+Every path is checked by the server: it must stay inside the worktree once cleaned and once symlinks are resolved, and nothing in `.git` can be touched; deleting or moving a symlink moves the link, never what it points to.
 
 **HTML preview.** An `.html` / `.htm` file in the Snapshot view is shown **rendered** (switch to **Source** for its code), with its threads as numbered cards beside the page:
 
@@ -153,13 +162,14 @@ A commit's files never change, so comments on a commit never move or go outdated
 ## Storage
 - `<git-dir>/local-review/state.json`: comments, reviews and the chat; per worktree, never committed. This is format 2 (comments with a target and a selector). A format 1 file, from earlier versions or the Python version, is read as it is and converted on the first change, after it is copied to `state.v1.bak.json` (an existing copy is never overwritten); `archive.json` likewise, to `archive.v1.bak.json`. A state file in a newer format is refused, with a message to update local-review.
 - `<git-dir>/local-review/watch.heartbeat`: touched every second by a running `watch`.
+- `<git-dir>/local-review/trash/<id>/`: a file or folder deleted in the Snapshot view (`entry`) and where it was (`meta.json`), until it is restored or `clean` empties the trash.
 - `refs/local-review/<review-id>`: the working-tree snapshot for each submitted review, used by "Since last review". Snapshots are built from a throwaway index, so your real index and stash are never touched.
 
 ## Cleanup
 Snapshots from every review are kept for the whole session. When the work is finished (usually the agent does this when you say so):
 
 ```sh
-local-review clean            # archive resolved threads to archive.json; keep only the latest snapshot
+local-review clean            # archive resolved threads to archive.json; keep only the latest snapshot; empty the trash
 local-review clean --dry-run  # show what would be removed
 local-review clean --all      # discard this worktree's whole review (refuses with draft/open comments unless --force)
 ```

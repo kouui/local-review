@@ -24,6 +24,21 @@
 
   document.title = `review · ${meta.name}`;
   review.onThreadsChanged = () => ui.showBanner('banner.threadsChanged', undefined, true);
+  // The poll also asks whether the Snapshot view's files changed on disk; a save, a rename or a
+  // restore moves comments, which are listed again at once rather than on the next poll.
+  review.pollAlso = () => (ui.display === 'snapshot' ? snap.versionQuery() : null);
+  snap.onCommentsMoved = () => void review.load();
+
+  // Unsaved edits in the editor: the browser asks before the page is left.
+  $effect(() => {
+    if (!snap.dirty) return;
+    const ask = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  });
 
   // Each display loads the first time it's shown, and again on refresh.
   $effect(() => {

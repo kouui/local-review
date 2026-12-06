@@ -7,8 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path"
+	"path/filepath"
+	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/kouui/local-review/internal/anchor"
 	"github.com/kouui/local-review/internal/git"
@@ -18,11 +22,16 @@ import (
 // MaxFileSize is the largest file the snapshot viewer loads; bigger ones are listed but not shown.
 const MaxFileSize = 2 << 20
 
-// Tree is the file list of a snapshot: the working tree (Rev "") or a commit.
+// Tree is the file list of a snapshot: the working tree (Rev "") or a commit. The working tree's
+// also lists its directories with no file in them (Dirs), which file operations make and the
+// file list alone can't show, and a fingerprint of both (Version), which tells the page when
+// files come and go on disk.
 type Tree struct {
-	Rev    string   `json:"rev"`
-	Commit *string  `json:"commit"` // the commit Rev resolved to; nil for the working tree
-	Files  []string `json:"files"`
+	Rev     string   `json:"rev"`
+	Commit  *string  `json:"commit"` // the commit Rev resolved to; nil for the working tree
+	Files   []string `json:"files"`
+	Dirs    []string `json:"dirs"`
+	Version string   `json:"version,omitempty"`
 }
 
 // SnapshotTree lists the files at rev, or in the working tree when rev is "".
@@ -32,14 +41,87 @@ func (r *Repo) SnapshotTree(rev string) (*Tree, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &Tree{Files: files}, nil
+		dirs, err := r.emptyDirs(files)
+		if err != nil {
+			return nil, err
+		}
+		h := sha1.New()
+		for _, list := range [][]string{files, dirs} {
+			for _, f := range list {
+				h.Write([]byte(f))
+				h.Write([]byte{0})
+			}
+			h.Write([]byte{0})
+		}
+		return &Tree{Files: files, Dirs: dirs, Version: hex.EncodeToString(h.Sum(nil))}, nil
 	}
 	files, err := r.Git.TreeFiles(rev)
 	if err != nil {
 		return nil, err
 	}
 	sha := r.Git.Rev(rev)
-	return &Tree{Rev: rev, Commit: &sha, Files: files}, nil
+	return &Tree{Rev: rev, Commit: &sha, Files: files, Dirs: []string{}}, nil
+}
+
+// maxEmptyDirs caps how many directories emptyDirs lists, maxDirsRead how many it reads and
+// maxDirDepth how deep it looks: an untracked folder can be big.
+const (
+	maxEmptyDirs = 1000
+	maxDirsRead  = 20000
+	maxDirDepth  = 16
+)
+
+// emptyDirs is the working tree's directories that hold no file the tree lists, so the tree can
+// show a folder just made. They are in the directories git shows as untracked as a whole: those
+// are walked a level at a time, leaving out what git ignores, and each directory with no listed
+// file under it is one.
+func (r *Repo) emptyDirs(files []string) ([]string, error) {
+	level, err := r.Git.UntrackedDirs()
+	if err != nil {
+		return nil, err
+	}
+	hasFiles := func(d string) bool {
+		i := sort.SearchStrings(files, d+"/")
+		return i < len(files) && strings.HasPrefix(files[i], d+"/")
+	}
+	out := []string{}
+	read := 0
+	for depth := 0; len(level) > 0 && depth < maxDirDepth && read < maxDirsRead; depth++ {
+		if depth > 0 {
+			ignored, err := r.Git.IgnoredOf(level)
+			if err != nil {
+				return nil, err
+			}
+			kept := level[:0]
+			for _, d := range level {
+				if !ignored[d] {
+					kept = append(kept, d)
+				}
+			}
+			level = kept
+		}
+		var next []string
+		for _, d := range level {
+			if !hasFiles(d) {
+				if out = append(out, d); len(out) >= maxEmptyDirs {
+					sort.Strings(out)
+					return out, nil
+				}
+			}
+			if read++; read > maxDirsRead {
+				break
+			}
+			entries, _ := os.ReadDir(filepath.Join(r.Root(), filepath.FromSlash(d)))
+			for _, e := range entries {
+				if e.IsDir() && !strings.EqualFold(e.Name(), ".git") {
+					next = append(next, d+"/"+e.Name())
+				}
+			}
+		}
+		level = next
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // FileContent is one file of a snapshot. Text is nil for a binary file and for one bigger than
@@ -53,6 +135,9 @@ type FileContent struct {
 	TooLarge bool    `json:"too_large"`
 	Text     *string `json:"text"`
 	Hash     string  `json:"hash"`
+	// Editable is set for a working-tree file the editor can open: text that is valid UTF-8,
+	// with one kind of line ending (the editor writes back the one it read).
+	Editable bool `json:"editable"`
 }
 
 // cleanPath accepts a slash-separated path relative to the repository root, as git lists it.
@@ -62,6 +147,23 @@ func cleanPath(p string) error {
 		return fmt.Errorf("invalid path: %s", p)
 	}
 	return nil
+}
+
+// oneLineEnding reports whether a text's line endings are all \n or all \r\n, with no lone \r.
+func oneLineEnding(data []byte) bool {
+	cr := bytes.Count(data, []byte("\r"))
+	if cr == 0 {
+		return true
+	}
+	crlf := bytes.Count(data, []byte("\r\n"))
+	return crlf == cr && crlf == bytes.Count(data, []byte("\n"))
+}
+
+// editableText reports whether the editor opens (and so may write back) a working-tree file with
+// this content: text, not binary, that is valid UTF-8 with one kind of line ending (the editor
+// writes back the one it read). SnapshotFile (FileContent.Editable) and SaveFile both go by it.
+func editableText(data []byte) bool {
+	return !IsBinary(data) && utf8.Valid(data) && oneLineEnding(data)
 }
 
 // IsBinary is git's heuristic: a NUL byte in the first 8000 bytes.
@@ -165,6 +267,11 @@ func (r *Repo) SnapshotFile(p, rev string) (*FileContent, error) {
 	if err != nil {
 		return nil, err
 	}
+	return fileContent(p, rev, data, size), nil
+}
+
+// fileContent describes a file's content as read (data nil, with the size, when too large).
+func fileContent(p, rev string, data []byte, size int64) *FileContent {
 	out := &FileContent{Path: p, Rev: rev, Size: size}
 	switch {
 	case data == nil && size > MaxFileSize:
@@ -174,11 +281,12 @@ func (r *Repo) SnapshotFile(p, rev string) (*FileContent, error) {
 	default:
 		text := textutil.DecodeUTF8(data)
 		out.Text = &text
+		out.Editable = rev == "" && editableText(data)
 	}
 	if !out.TooLarge {
 		out.Hash = blobID(data)
 	}
-	return out, nil
+	return out
 }
 
 // Anchors is where the comments about one file sit in its content at a revision (or in the

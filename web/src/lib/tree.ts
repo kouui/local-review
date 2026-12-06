@@ -30,15 +30,14 @@ export function isDir<T>(n: TreeNode<T>): n is DirNode<T> {
   return 'kids' in n;
 }
 
-export function fileTree<T>(items: T[], pathOf: (item: T) => string): DirNode<T> {
+/** The tree of items (files), plus folders with nothing listed in them (emptyDirs). */
+export function fileTree<T>(items: T[], pathOf: (item: T) => string, emptyDirs: string[] = []): DirNode<T> {
   const root: DirNode<T> = { name: '', dir: '', kids: [] };
   const dirs = new Map<string, DirNode<T>>();
-  for (const item of items) {
-    const path = pathOf(item);
-    const parts = path.split('/');
+  const dirNode = (parts: string[]) => {
     let node = root;
     let dir = '';
-    for (const part of parts.slice(0, -1)) {
+    for (const part of parts) {
       dir = dir ? `${dir}/${part}` : part;
       let next = dirs.get(dir);
       if (!next) {
@@ -48,8 +47,14 @@ export function fileTree<T>(items: T[], pathOf: (item: T) => string): DirNode<T>
       }
       node = next;
     }
-    node.kids.push({ name: parts[parts.length - 1], path, item });
+    return node;
+  };
+  for (const item of items) {
+    const path = pathOf(item);
+    const parts = path.split('/');
+    dirNode(parts.slice(0, -1)).kids.push({ name: parts[parts.length - 1], path, item });
   }
+  for (const d of emptyDirs) dirNode(d.split('/'));
   const compact = (node: DirNode<T>) => {
     for (const k of node.kids) {
       if (!isDir(k)) continue;

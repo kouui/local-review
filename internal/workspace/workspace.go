@@ -5,6 +5,7 @@ package workspace
 import (
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +27,26 @@ type Workspace interface {
 	// of the file that was opened, relative to Root with symlinks resolved: rel itself, or where
 	// the links in it lead. An error from check refuses the read.
 	ReadFileChecked(rel string, limit int64, check func(real string) error) (data []byte, size int64, err error)
+
+	// The file operations (see fs.go). Paths are checked by Clean and on disk: they are refused
+	// with ErrInvalidPath, ErrOutside or ErrGitDir, fs.ErrExist when what they would make is
+	// there already, and fs.ErrNotExist when what they work on is not.
+
+	// Lstat describes the entry at rel, not following a symlink at its end.
+	Lstat(rel string) (fs.FileInfo, error)
+	// CreateFile makes a new file (and missing directories on the way).
+	CreateFile(rel string, data []byte) error
+	// WriteFile replaces an existing file's content.
+	WriteFile(rel string, data []byte) error
+	// Mkdir makes a directory (and missing ones on the way).
+	Mkdir(rel string) error
+	// Rename renames or moves an entry; Copy copies one (a directory with what is in it).
+	Rename(from, to string) error
+	Copy(from, to string) error
+	// MoveOut moves an entry out to an absolute path (to the trash); MoveIn moves one back.
+	MoveOut(rel, dst string) error
+	MoveIn(src, rel string) error
+
 	// Git is the worktree's git capability, or nil for a directory without git.
 	Git() *git.Repo
 }

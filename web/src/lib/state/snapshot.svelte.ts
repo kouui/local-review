@@ -1,8 +1,34 @@
 // Snapshot mode: the files of the working tree or of any commit, the one being viewed, and where
-// the comments about it sit in it.
-import { api } from '../api';
+// the comments about it sit in it. In the working tree, also the file operations, the file open
+// in the editor, and whether files changed on disk since they were read.
+import { api, ApiError } from '../api';
 import type { Prefs } from '../prefs';
-import { WORKTREE, type Anchors, type FileContent, type Revs, type Tree } from '../types';
+import { WORKTREE, type Anchors, type FileContent, type Revs, type TrashItem, type Tree, type Version } from '../types';
+
+/**
+ * The file open in the editor. hash is the file's when it was read or last saved (a save sends it
+ * as If-Match); text is what is in the editor, saved what was last read or saved. A file with
+ * \r\n line endings is edited with \n (a textarea's own) and saved with \r\n again.
+ */
+export interface Editing {
+  path: string;
+  hash: string;
+  text: string;
+  saved: string;
+  crlf: boolean;
+}
+
+/** The parent folder of a path ("" at the top). */
+export function parentOf(path: string): string {
+  const i = path.lastIndexOf('/');
+  return i < 0 ? '' : path.slice(0, i);
+}
+
+/** A path with from (or the folder from) replaced by to; other paths as they are. */
+export function movedPath(path: string, from: string, to: string): string {
+  if (path === from) return to;
+  return path.startsWith(`${from}/`) ? to + path.slice(from.length) : path;
+}
 
 export class SnapshotStore {
   /** "" is the working tree; anything else is a revision (commit, branch, tag). */
@@ -21,9 +47,44 @@ export class SnapshotStore {
   render = $state(true);
   /** The preview runs the page's own scripts. */
   pageJS = $state(true);
+  /** The file in the editor (it stays there while other files are viewed), or null. */
+  editing = $state<Editing | null>(null);
+  dirty = $derived(!!this.editing && this.editing.text !== this.editing.saved);
+  /** The editor whose save is in flight: busy only while it is still the one open. */
+  private savingFor = $state.raw<Editing | null>(null);
+  saving = $derived(!!this.savingFor && this.savingFor === this.editing);
+  saveError = $state<string | null>(null);
+  /** A save found the file changed on disk: its hash there now. */
+  conflict = $state<{ hash: string } | null>(null);
+  /** What the last poll saw on disk: the working tree's version, and the file shown's hash. */
+  diskTree = $state<string | null>(null);
+  diskFile = $state.raw<{ path: string; hash: string } | null>(null);
+  /** A file or folder copied, to paste. */
+  clipboard = $state<string | null>(null);
+  trash = $state.raw<TrashItem[]>([]);
+  /** Called when a file operation may have moved comments (a save, a rename, a restore). */
+  onCommentsMoved: (() => void) | null = null;
   private seq = 0;
   private fileSeq = 0;
   private anchorSeq = 0;
+  /** Bumped whenever the page reads or changes files: a poll from before then is stale. */
+  private epoch = 0;
+
+  /** File operations and the editor are for the working tree only. */
+  get writable(): boolean {
+    return this.rev === '';
+  }
+  /** The files on disk are no longer the ones listed. */
+  treeChanged = $derived(this.rev === '' && !!this.diskTree && !!this.tree?.version && this.diskTree !== this.tree.version);
+  /** The file shown (or in the editor) is no longer the one on disk. */
+  fileChanged = $derived.by(() => {
+    const d = this.diskFile;
+    if (this.rev !== '' || !d || d.path !== this.selected) return false;
+    if (this.editing?.path === d.path) return d.hash !== this.editing.hash;
+    const c = this.content;
+    if (!c || c.path !== d.path) return false;
+    return d.hash !== (c.too_large ? `size:${c.size}` : c.hash);
+  });
 
   /** The revision comments made here are about: the commit shown, or the live files. */
   commentRev = $derived(this.rev ? (this.tree?.commit ?? null) : WORKTREE);
@@ -114,6 +175,7 @@ export class SnapshotStore {
 
   private async loadTree(): Promise<void> {
     const seq = ++this.seq;
+    this.epoch++;
     // A read still in flight is for the tree being replaced; its answer must not land here.
     this.fileSeq++;
     this.loadingFile = false;
@@ -123,6 +185,8 @@ export class SnapshotStore {
       const tree = await api.tree(this.rev);
       if (seq !== this.seq) return;
       this.tree = tree;
+      // What was just read is what is on disk: no "changed" until a later poll says otherwise.
+      this.diskTree = tree.version ?? null;
     } catch (e) {
       if (seq !== this.seq) return;
       this.tree = null;
@@ -144,6 +208,7 @@ export class SnapshotStore {
 
   private async openFile(path: string, withAnchors: boolean): Promise<void> {
     const seq = ++this.fileSeq;
+    this.epoch++;
     if (this.selected !== path) this.anchors = null;
     this.selected = path;
     this.prefs.set('snapFile', path);
@@ -153,6 +218,7 @@ export class SnapshotStore {
       const content = await api.file(path, this.readRev);
       if (seq !== this.fileSeq) return;
       this.content = content;
+      this.seen(content);
     } catch (e) {
       if (seq !== this.fileSeq) return;
       this.content = null;
@@ -189,4 +255,209 @@ export class SnapshotStore {
     }
     this.anchors = a;
   }
+
+  /** Notes a file just read or saved as what is on disk (see fileChanged). */
+  private seen(c: FileContent) {
+    if (this.rev === '') this.diskFile = { path: c.path, hash: c.too_large ? `size:${c.size}` : c.hash };
+  }
+
+  private polls = 0;
+
+  /**
+   * What the page's poll asks about the working tree, and what to do with the answer. Listing a
+   * big tree takes a while, so it is asked about every fifth poll.
+   */
+  versionQuery(): VersionQuery | null {
+    if (this.rev !== '' || !this.tree) return null;
+    const epoch = this.epoch;
+    const path = this.selected ?? undefined;
+    const tree = this.tree.files.length <= BIG_TREE || this.polls++ % 5 === 0 ? '1' : undefined;
+    return {
+      params: { tree, path },
+      done: (v) => {
+        if (epoch !== this.epoch) return;
+        if (v.tree !== undefined) this.diskTree = v.tree;
+        this.diskFile = path && v.file !== undefined ? { path, hash: v.file } : null;
+      },
+    };
+  }
+
+  /**
+   * Opens the file shown in the editor. Another file in the editor is closed, but only after
+   * discard says yes when it has unsaved edits; if not, they are kept and this returns false.
+   */
+  editShown(discard: (path: string) => boolean): boolean {
+    const other = this.editing;
+    if (other && other.path !== this.selected) {
+      if (this.dirty && !discard(other.path)) return false;
+      this.stopEdit();
+    }
+    return this.startEdit();
+  }
+
+  /** Opens the file shown in the editor; it never drops another file's unsaved edits (see editShown). */
+  startEdit(): boolean {
+    const c = this.content;
+    if (!this.writable || !c || !c.editable || c.text === null || c.path !== this.selected) return false;
+    if (this.editing?.path === c.path) return true;
+    if (this.dirty) return false;
+    const crlf = c.text.includes('\r\n');
+    const text = crlf ? c.text.replace(/\r\n/g, '\n') : c.text;
+    this.editing = { path: c.path, hash: c.hash, text, saved: text, crlf };
+    this.saveError = null;
+    return true;
+  }
+
+  setText(text: string) {
+    if (this.editing) this.editing.text = text;
+  }
+
+  stopEdit() {
+    this.editing = null;
+    this.saveError = null;
+    this.conflict = null;
+  }
+
+  /**
+   * Saves the editor's text, if the file is still what it was read as (force: whatever it is).
+   * What comes back is about that editor: if it was closed or replaced meanwhile, the editor open
+   * now is left as it is (no conflict or error of the old one's to answer).
+   */
+  async save(force = false): Promise<void> {
+    const e = this.editing;
+    if (!e || this.saving) return;
+    const text = e.text;
+    this.savingFor = e;
+    this.saveError = null;
+    this.epoch++;
+    try {
+      const fc = await api.save(e.path, e.crlf ? text.replace(/\n/g, '\r\n') : text, force ? '*' : e.hash);
+      this.epoch++;
+      const current = this.editing === e;
+      if (current) {
+        e.hash = fc.hash;
+        e.saved = text;
+        this.conflict = null;
+      }
+      // It is shown only while the working tree's copy is: a revision picked meanwhile (the same
+      // file in it, too) keeps its own content, and the read of it in flight.
+      if (current && this.rev === '' && this.selected === fc.path) {
+        this.fileSeq++;
+        this.content = fc;
+        this.seen(fc);
+        void this.loadAnchors();
+      } else if (this.diskFile?.path === fc.path) {
+        // Still, what is on disk is what was saved: back in the working tree, the editor's file
+        // isn't flagged as changed there while it is read again (and a file whose editor was
+        // closed meanwhile is, as what is shown isn't what was saved).
+        this.diskFile = { path: fc.path, hash: fc.hash };
+      }
+      this.onCommentsMoved?.();
+    } catch (err) {
+      if (this.editing !== e) return;
+      if (err instanceof ApiError && err.status === 409) this.conflict = { hash: String(err.body.hash ?? '') };
+      else this.saveError = (err as Error).message;
+    } finally {
+      if (this.savingFor === e) this.savingFor = null;
+    }
+  }
+
+  /**
+   * Reads a file again (by default the one shown) and shows it in the working tree; when it is
+   * the file in the editor, its text replaces the edits.
+   */
+  async reloadFile(path = this.selected): Promise<void> {
+    if (!path) return;
+    this.conflict = null;
+    const edited = this.editing?.path === path;
+    if (edited) this.editing = null;
+    if (this.rev === '' && this.tree) await this.open(path);
+    else await this.goto('', path);
+    if (edited) this.startEdit();
+  }
+
+  /**
+   * Drops the editor's edits for its file as it is on disk (a save's conflict is about that
+   * file, which needn't be the one shown): it is shown again, in the editor.
+   */
+  async reloadEdited(): Promise<void> {
+    if (this.editing) await this.reloadFile(this.editing.path);
+  }
+
+  /** Runs a file operation, then reads the tree again. */
+  private async op<T>(fn: () => Promise<T>, commentsMoved = false): Promise<T> {
+    this.epoch++;
+    try {
+      return await fn();
+    } finally {
+      await this.load();
+      if (commentsMoved) this.onCommentsMoved?.();
+    }
+  }
+
+  /** Makes a new empty file and shows it (editShown opens it in the editor). */
+  async createFile(path: string): Promise<void> {
+    const made = await this.op(() => api.createFile(path));
+    await this.open(made.path);
+  }
+
+  async mkdir(path: string): Promise<void> {
+    await this.op(() => api.mkdir(path));
+  }
+
+  /** Renames or moves a file or folder; the file shown and the one in the editor go along. */
+  async rename(from: string, to: string): Promise<void> {
+    await this.op(async () => {
+      const r = await api.rename(from, to);
+      if (this.selected) {
+        this.selected = movedPath(this.selected, from, r.path);
+        this.prefs.set('snapFile', this.selected);
+      }
+      if (this.editing) this.editing.path = movedPath(this.editing.path, from, r.path);
+    }, true);
+  }
+
+  /** Pastes the clipboard into a folder ("" for the top); a taken name gets " (copy)". */
+  async paste(dir: string): Promise<string | null> {
+    const from = this.clipboard;
+    if (!from) return null;
+    const name = from.slice(from.lastIndexOf('/') + 1);
+    const r = await this.op(() => api.copy(from, dir ? `${dir}/${name}` : name, true));
+    return r.path;
+  }
+
+  /** Moves a file or folder to the trash; the editor lets go of a file in it. */
+  async remove(path: string): Promise<void> {
+    await this.op(() => api.remove(path), true);
+    if (this.editing && movedPath(this.editing.path, path, '\0') !== this.editing.path) this.stopEdit();
+    await this.loadTrash();
+  }
+
+  async loadTrash(): Promise<void> {
+    this.trash = (await api.trash()).items;
+  }
+
+  async restore(id: string): Promise<void> {
+    try {
+      await this.op(() => api.restore(id), true);
+    } finally {
+      await this.loadTrash();
+    }
+  }
+}
+
+/** Over this many files, the poll asks about the tree less often. */
+const BIG_TREE = 5000;
+
+export interface VersionQuery {
+  params: { tree?: string; path?: string };
+  done: (v: Version) => void;
+}
+
+/** Errors of file operations, by what the server's status says. */
+export type FsError = 'exists' | 'refused' | 'missing' | null;
+
+export function fsErrorKind(e: unknown): FsError {
+  if (!(e instanceof ApiError)) return null;
+  return e.status === 409 ? 'exists' : e.status === 403 ? 'refused' : e.status === 404 ? 'missing' : null;
 }

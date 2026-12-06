@@ -11,6 +11,8 @@
   import { useApp } from '../../lib/state/app.svelte';
   import type { AnchorAt, Comment } from '../../lib/types';
   import FileViewer from './FileViewer.svelte';
+  import Editor from './Editor.svelte';
+  import ConflictDialog from './ConflictDialog.svelte';
   import PreviewPane from './PreviewPane.svelte';
   import PathText from '../common/PathText.svelte';
   import Thread from '../comments/Thread.svelte';
@@ -30,6 +32,23 @@
   // An HTML file with text to render.
   const page = $derived(!!content && isHTML(content.path) && content.text !== null && !!meta.preview);
   const rendered = $derived(page && snap.render);
+  /** The editor, when the file shown is the one in it (the working tree only). */
+  const editing = $derived(snap.writable && snap.editing && snap.editing.path === snap.selected ? snap.editing : null);
+  /** Why the file shown can't be edited, in the working tree. */
+  const readOnly = $derived.by(() => {
+    if (!snap.writable || !content || content.editable) return null;
+    if (content.too_large) return t('editor.readOnlyTooLarge');
+    if (content.binary) return t('editor.readOnlyBinary');
+    return t('editor.readOnlyText');
+  });
+
+  function edit() {
+    snap.editShown((path) => confirm(t('editor.discard', { path })));
+  }
+  function done() {
+    if (snap.dirty && !confirm(t('editor.discard', { path: snap.editing?.path ?? '' }))) return;
+    snap.stopEdit();
+  }
 
   const placed = $derived.by(() => {
     const lines = new Map<number, Comment[]>();
@@ -93,10 +112,10 @@
 <div class="meta" data-testid="snap-meta">
   {#if snap.rev}
     {t('snapshot.at')} <code data-content>{snap.rev}</code>{#if commit && !commit.startsWith(snap.rev)} (<code data-content>{commit.slice(0, 8)}</code>){/if}
+    · {t('snapshot.readOnly')}
   {:else}
-    {t('snapshot.workingTreeLong')}
+    {t('snapshot.workingTreeLong')} · {t('snapshot.editable')}
   {/if}
-  · {t('snapshot.readOnly')}
 </div>
 
 {#if snap.treeError}
@@ -115,16 +134,38 @@
           <button class:on={!snap.render} onclick={() => snap.setRender(false)} title={t('snapshot.sourceTitle')}>{t('snapshot.source')}</button>
         </span>
       {/if}
+      {#if editing}
+        {#if snap.dirty}<span class="dirty" data-testid="dirty" title={t('editor.unsaved')}>● {t('editor.unsaved')}</span>{/if}
+        <button class="primary" onclick={() => void snap.save()} disabled={!snap.dirty || snap.saving} title={t('editor.saveTitle')}
+                data-act="save">{snap.saving ? t('editor.saving') : t('editor.save')}</button>
+        <button onclick={done} title={t('editor.doneTitle')} data-act="stop-edit">{t('editor.done')}</button>
+      {:else if snap.writable}
+        {#if readOnly}<span class="hint ro" data-testid="snap-readonly">{readOnly}</span>{/if}
+        <button onclick={edit} disabled={!content?.editable} title={readOnly ?? t('editor.editTitle')} data-act="edit">{t('editor.edit')}</button>
+      {/if}
       <button class="link" onclick={commentOnFile} disabled={!content || !snap.commentRev} title={t('snapshot.commentTitle')}
               data-act="file-comment">{t('snapshot.comment')}</button>
     </div>
-    {#if content && !rendered && (placed.outside.length || fileForms.length)}
+    {#if snap.fileChanged}
+      <div class="changed" role="status" data-testid="file-changed">
+        <span>{t('editor.changedOnDisk')}</span>
+        <button class="link" onclick={() => { if (!snap.dirty || confirm(t('editor.discard', { path: snap.selected ?? '' }))) void snap.reloadFile(); }}
+                data-act="reload">{t('editor.reload')}</button>
+      </div>
+    {/if}
+    {#if editing && snap.saveError}
+      <div class="note"><span class="err" data-testid="save-error" data-content>{t('editor.saveFailed', { error: snap.saveError })}</span></div>
+    {/if}
+    {#if content && !rendered && !editing && (placed.outside.length || fileForms.length)}
       <div class="outside" data-testid="file-threads">
         {#each placed.outside as c (c.id)}<Thread {c} showLoc />{/each}
         {#each fileForms as form (form)}<CommentForm fileKey={snap.selected} {form} />{/each}
       </div>
     {/if}
-    {#if snap.fileError}
+    {#if editing}
+      <div class="note hint">{t('editor.commentsHint')}</div>
+      <Editor {editing} />
+    {:else if snap.fileError}
       <div class="note"><span class="err" data-content>{snap.fileError}</span></div>
     {:else if !content}
       <div class="note">{t('loading')}</div>
@@ -142,6 +183,7 @@
     {/if}
   </section>
 {/if}
+<ConflictDialog />
 
 <style>
   .meta { color: var(--muted); margin-bottom: 16px; font-size: 13px; }
@@ -153,4 +195,9 @@
   .fhead .link { white-space: nowrap; }
   .path { font-family: var(--mono); font-size: 12.5px; flex: 1; overflow-wrap: anywhere; font-weight: 500; }
   .outside { padding: 8px 16px 0; border-bottom: 1px solid var(--divider); }
+  .dirty { color: var(--warn); font-size: 12px; white-space: nowrap; }
+  .ro { white-space: nowrap; }
+  .changed { display: flex; gap: 8px; align-items: center; padding: 6px 12px; background: var(--warn-bg); font-size: 13px;
+             border-bottom: 1px solid var(--border); }
+  .note.hint { padding: 6px 12px; border-bottom: 1px solid var(--divider); }
 </style>

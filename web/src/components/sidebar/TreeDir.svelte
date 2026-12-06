@@ -4,13 +4,15 @@
   import { isDir, type DirInfo, type DirNode, type FileNode } from '../../lib/tree';
   import TreeDir from './TreeDir.svelte';
 
-  let { node, depth = 0, isClosed, toggle, file, dirInfo }: {
+  let { node, depth = 0, isClosed, toggle, file, dirInfo, draggable = false }: {
     node: DirNode<T>;
     depth?: number;
     isClosed: (dir: string) => boolean;
     toggle: (dir: string) => void;
     file: Snippet<[FileNode<T>, number]>;
     dirInfo?: (dir: DirNode<T>, closed: boolean) => DirInfo;
+    /** Folders can be dragged (to move them). */
+    draggable?: boolean;
   } = $props();
 </script>
 
@@ -19,13 +21,13 @@
     {@const closed = isClosed(k.dir)}
     {@const info = dirInfo?.(k, closed)}
     <div class="dir" class:closed class:viewed={info?.viewed} class:current={info?.current} style:padding-left="{8 + depth * 14}px"
-         title={k.dir} role="button" tabindex="0" aria-expanded={!closed} data-dir={k.dir}
+         title={k.dir} role="button" tabindex="0" aria-expanded={!closed} data-dir={k.dir} draggable={draggable ? 'true' : undefined}
          onclick={() => toggle(k.dir)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(k.dir); } }}>
       <span class="caret">▾</span><span class="name" data-content>&lrm;{k.name}&lrm;</span>
       {#if closed && info?.cnt}<span class="cnt">{info.cnt}</span>{/if}
     </div>
     {#if !closed}
-      <div class="kids"><TreeDir node={k} depth={depth + 1} {isClosed} {toggle} {file} {dirInfo} /></div>
+      <div class="kids"><TreeDir node={k} depth={depth + 1} {isClosed} {toggle} {file} {dirInfo} {draggable} /></div>
     {/if}
   {:else}
     {@render file(k, depth)}
