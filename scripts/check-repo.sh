@@ -4,7 +4,8 @@
 #     interpreter by name (`git grep` for it finds nothing);
 #   - docs/ holds nothing stale: each file in it is named by a tracked file outside docs/ (the
 #     README, a test or a script), web/dist aside;
-#   - the README is short (scripts/smoke.sh checks that it runs every command the README shows);
+#   - the README is short, and README_cn.md (the same for Chinese readers) is as short and has
+#     the same links (scripts/smoke.sh checks that it runs every command either shows);
 #   - scripts/smoke.sh records each process it starts in the background for its cleanup to stop.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -26,10 +27,18 @@ while IFS= read -r f; do
 done < <(git ls-files -- docs/)
 
 # The README stays short: at most half the length of the README it replaced (211 lines,
-# 22197 bytes).
-lines=$(wc -l < README.md) bytes=$(wc -c < README.md)
-if [ "$lines" -gt 105 ] || [ "$bytes" -gt 11098 ]; then
-  echo "check-repo: README.md has $lines lines, $bytes bytes; keep it to 105 lines and 11098 bytes" >&2; fail=1
+# 22197 bytes), plus two lines for the language switcher under the title.
+for readme in README.md README_cn.md; do
+  lines=$(wc -l < "$readme") bytes=$(wc -c < "$readme")
+  if [ "$lines" -gt 107 ] || [ "$bytes" -gt 11098 ]; then
+    echo "check-repo: $readme has $lines lines, $bytes bytes; keep it to 107 lines and 11098 bytes" >&2; fail=1
+  fi
+done
+# README_cn.md is README.md for Chinese readers: it links to the same images, docs and pages
+# (the language switchers aside).
+links() { grep -oE '\]\([^)]+\)' "$1" | grep -vE '^\]\(README(_cn)?\.md\)$' | sort -u; }
+if ! diff <(links README.md) <(links README_cn.md) >&2; then
+  echo "check-repo: README.md (<) and README_cn.md (>) link to different targets" >&2; fail=1
 fi
 
 # Each process scripts/smoke.sh starts in the background is recorded in pids on the next line,
