@@ -23,6 +23,13 @@ export class SnapshotStore {
 
   /** The revision comments made here are about: the commit shown, or the live files. */
   commentRev = $derived(this.rev ? (this.tree?.commit ?? null) : WORKTREE);
+  /**
+   * The revision files and anchors are read at: the commit the tree was read from, not the name
+   * again, so a branch that moves on doesn't show newer files than the tree and comment targets.
+   */
+  private get readRev(): string {
+    return this.rev ? (this.tree?.commit ?? this.rev) : '';
+  }
   /** Comment forms belong to the revision they were opened on (see UiStore.openForm). */
   viewKey = $derived(`snap|${this.commentRev ?? ''}`);
 
@@ -103,7 +110,7 @@ export class SnapshotStore {
     this.loadingFile = true;
     this.fileError = null;
     try {
-      const content = await api.file(path, this.rev);
+      const content = await api.file(path, this.readRev);
       if (seq !== this.fileSeq) return;
       this.content = content;
     } catch (e) {
@@ -129,7 +136,7 @@ export class SnapshotStore {
     const seq = ++this.anchorSeq;
     let a: Anchors;
     try {
-      a = await api.anchors(c.path, this.rev);
+      a = await api.anchors(c.path, this.readRev);
     } catch {
       if (seq === this.anchorSeq && this.content === c) this.anchors = null;
       return;
