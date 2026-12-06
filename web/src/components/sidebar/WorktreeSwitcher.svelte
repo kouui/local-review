@@ -18,7 +18,14 @@
     }
   }
 
-  onMount(() => void load());
+  // Worktrees attach and detach while the page is open: a `local-review serve` in another
+  // worktree has to show up here without a reload, so the list is re-read every few seconds.
+  const POLL_MS = 3000;
+  onMount(() => {
+    void load();
+    const timer = setInterval(() => void load(), POLL_MS);
+    return () => clearInterval(timer);
+  });
 </script>
 
 {#if worktrees.length > 1}
