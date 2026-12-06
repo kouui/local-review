@@ -22,7 +22,7 @@
   const ranges = $derived.by(() => {
     const out: Range[] = [];
     for (const x of forms) {
-      if (x.target.start_line) out.push({ file: f.path, side: x.target.side, start: x.target.start_line, end: x.target.line });
+      if (x.target.start_line && x.target.line) out.push({ file: f.path, side: x.target.side ?? 'new', start: x.target.start_line, end: x.target.line });
     }
     for (const r of [ui.drag, ui.hover, ui.flash]) {
       if (r && r.file === f.path) out.push({ ...r, start: Math.min(r.start, r.end), end: Math.max(r.start, r.end) });

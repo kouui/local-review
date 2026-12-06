@@ -1,7 +1,8 @@
-// Snapshot mode: the files of the working tree or of any commit, and the one being viewed.
+// Snapshot mode: the files of the working tree or of any commit, the one being viewed, and where
+// the comments about it sit in it.
 import { api } from '../api';
 import type { Prefs } from '../prefs';
-import type { FileContent, Revs, Tree } from '../types';
+import { WORKTREE, type Anchors, type FileContent, type Revs, type Tree } from '../types';
 
 export class SnapshotStore {
   /** "" is the working tree; anything else is a revision (commit, branch, tag). */
@@ -14,8 +15,16 @@ export class SnapshotStore {
   fileError = $state<string | null>(null);
   loadingFile = $state(false);
   revs = $state.raw<Revs | null>(null);
+  /** The comments about the file shown, placed in the content shown (same hash). */
+  anchors = $state.raw<Anchors | null>(null);
   private seq = 0;
   private fileSeq = 0;
+  private anchorSeq = 0;
+
+  /** The revision comments made here are about: the commit shown, or the live files. */
+  commentRev = $derived(this.rev ? (this.tree?.commit ?? null) : WORKTREE);
+  /** Comment forms belong to the revision they were opened on (see UiStore.openForm). */
+  viewKey = $derived(`snap|${this.commentRev ?? ''}`);
 
   constructor(private readonly prefs: Prefs) {
     this.rev = prefs.get('snapRev', '');
@@ -35,8 +44,25 @@ export class SnapshotStore {
     this.prefs.set('snapRev', this.rev);
     // What's on screen is another revision's file: drop it rather than show it under this label.
     this.content = null;
+    this.anchors = null;
     this.fileError = null;
     void this.load();
+  }
+
+  /** Shows a revision ('' or 'worktree' for the working tree) and a file in it. */
+  async goto(rev: string, path: string): Promise<void> {
+    const want = rev === WORKTREE ? '' : rev;
+    const here = want ? this.tree?.commit === want || this.rev === want : this.rev === '';
+    if (!here) {
+      this.rev = want;
+      this.prefs.set('snapRev', want);
+      this.content = null;
+      this.anchors = null;
+    }
+    this.selected = path;
+    this.prefs.set('snapFile', path);
+    if (!here || !this.tree) await this.load();
+    else if (this.content?.path !== path) await this.open(path);
   }
 
   async load(): Promise<void> {
@@ -65,11 +91,13 @@ export class SnapshotStore {
       this.prefs.set('snapFile', null);
       this.content = null;
       this.fileError = null;
+      this.anchors = null;
     }
   }
 
-  async open(path: string): Promise<void> {
+  async open(path: string, withAnchors = true): Promise<void> {
     const seq = ++this.fileSeq;
+    if (this.selected !== path) this.anchors = null;
     this.selected = path;
     this.prefs.set('snapFile', path);
     this.loadingFile = true;
@@ -81,9 +109,37 @@ export class SnapshotStore {
     } catch (e) {
       if (seq !== this.fileSeq) return;
       this.content = null;
+      this.anchors = null;
       this.fileError = (e as Error).message;
+      return;
     } finally {
       if (seq === this.fileSeq) this.loadingFile = false;
     }
+    if (withAnchors) await this.loadAnchors();
+  }
+
+  /**
+   * Asks the server where the comments about the file shown are in it. They are worked out
+   * against the file as it is now: when that isn't the content on screen (the agent edited it),
+   * the file is read again first, so lines and threads always match.
+   */
+  async loadAnchors(retry = true): Promise<void> {
+    const c = this.content;
+    if (!c) return;
+    const seq = ++this.anchorSeq;
+    let a: Anchors;
+    try {
+      a = await api.anchors(c.path, this.rev);
+    } catch {
+      if (seq === this.anchorSeq && this.content === c) this.anchors = null;
+      return;
+    }
+    if (seq !== this.anchorSeq || this.content !== c) return;
+    if (a.hash !== c.hash && retry) {
+      await this.open(c.path, false);
+      if (this.content && this.content.path === c.path) await this.loadAnchors(false);
+      return;
+    }
+    this.anchors = a;
   }
 }

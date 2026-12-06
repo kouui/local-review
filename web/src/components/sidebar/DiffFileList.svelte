@@ -21,7 +21,8 @@
   const counts = $derived.by(() => {
     const out = new Map<string, number>();
     for (const c of review.comments) {
-      if (c.file && ['draft', 'open', 'replied', 'addressed'].includes(c.status)) out.set(c.file, (out.get(c.file) ?? 0) + 1);
+      const p = c.target?.path;
+      if (p && ['draft', 'open', 'replied', 'addressed'].includes(c.status)) out.set(p, (out.get(p) ?? 0) + 1);
     }
     return out;
   });

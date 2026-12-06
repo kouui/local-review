@@ -1,12 +1,70 @@
 <script lang="ts">
-  // Snapshot mode: one file of the working tree or of a revision, read-only.
+  // Snapshot mode: one file of the working tree or of a revision, with its review threads. Lines
+  // and ranges of a text file take comments like the diff; any file (binary too) takes a comment
+  // on the whole file. Threads come from /api/anchors, placed in the very content shown.
+  import { untrack } from 'svelte';
   import { t } from '../../lib/i18n/index.svelte';
+  import { revTag } from '../../lib/location';
+  import { splitText } from '../../lib/text';
   import { useApp } from '../../lib/state/app.svelte';
+  import type { Comment } from '../../lib/types';
   import FileViewer from './FileViewer.svelte';
   import PathText from '../common/PathText.svelte';
+  import Thread from '../comments/Thread.svelte';
+  import CommentForm from '../comments/CommentForm.svelte';
 
-  const { snap } = useApp();
+  const { snap, review, ui } = useApp();
   const commit = $derived(snap.tree?.commit ?? null);
+  const content = $derived(snap.content && snap.content.path === snap.selected ? snap.content : null);
+  const lineCount = $derived(content?.text ? splitText(content.text).length : 0);
+
+  // The threads changed (a draft added, the agent replied or edited): ask again where they sit.
+  $effect(() => {
+    void review.comments;
+    untrack(() => void snap.loadAnchors());
+  });
+
+  const placed = $derived.by(() => {
+    const lines = new Map<number, Comment[]>();
+    const outside: Comment[] = [];
+    const a = snap.anchors;
+    if (!a || !content || a.path !== content.path) return { lines, outside };
+    const byId = new Map(review.comments.map((c) => [c.id, c]));
+    for (const x of a.comments) {
+      const c = byId.get(x.id);
+      if (!c) continue;
+      const here: Comment = { ...c, current_line: x.current_line ?? null, current_start: x.current_start ?? null, outdated: !!x.outdated };
+      const n = x.current_line ?? 0;
+      if (c.selector?.type === 'lines' && !x.outdated && n >= 1 && n <= lineCount) {
+        const list = lines.get(n);
+        if (list) list.push(here);
+        else lines.set(n, [here]);
+      } else outside.push(here);
+    }
+    return { lines, outside };
+  });
+  const forms = $derived(snap.selected ? ui.formsFor(snap.selected, snap.viewKey) : []);
+  const fileForms = $derived(forms.filter((f) => f.slot === 'file'));
+
+  function commentOnFile() {
+    const path = snap.selected, rev = snap.commentRev;
+    if (!path || !rev) return;
+    ui.openForm(path, 'file', { path, rev, side: null, kind: 'file' }, snap.viewKey, null);
+  }
+  function commentOnLines(start: number, end: number) {
+    const path = snap.selected, rev = snap.commentRev;
+    if (!path || !rev || !end) return;
+    ui.lastLine = { file: path, side: 'new', line: end };
+    ui.openForm(path, `n:${end}`, { path, rev, side: null, kind: 'lines', line: end, ...(start < end ? { start_line: start } : {}) },
+      snap.viewKey, null);
+  }
+  function onMouseUp() {
+    const d = ui.drag;
+    if (!d) return;
+    ui.drag = null;
+    document.body.classList.remove('dragging');
+    if (d.file === snap.selected) commentOnLines(Math.min(d.start, d.end), Math.max(d.start, d.end));
+  }
 
   function size(n: number) {
     if (n < 1024) return t('size.bytes', { n });
@@ -14,6 +72,8 @@
     return t('size.mb', { n: Math.round(n / 104857.6) / 10 });
   }
 </script>
+
+<svelte:window onmouseup={onMouseUp} />
 
 <div class="meta" data-testid="snap-meta">
   {#if snap.rev}
@@ -29,23 +89,33 @@
 {:else if !snap.selected}
   <div class="loading">{t('snapshot.pick')}</div>
 {:else}
-  <section class="file" data-testid="snap-file">
+  <section class="file" data-testid="snap-file" data-path={snap.selected}>
     <div class="fhead">
       <span class="path" data-content><PathText path={snap.selected} /></span>
-      {#if snap.content && snap.content.path === snap.selected}<span class="hint">{size(snap.content.size)}</span>{/if}
+      {#if content}<span class="hint">{size(content.size)}</span>{/if}
+      {#if snap.rev && snap.commentRev}<span class="hint" data-content>{revTag(snap.commentRev)}</span>{/if}
+      <button class="link" onclick={commentOnFile} disabled={!content || !snap.commentRev} title={t('snapshot.commentTitle')}
+              data-act="file-comment">{t('snapshot.comment')}</button>
     </div>
+    {#if content && (placed.outside.length || fileForms.length)}
+      <div class="outside" data-testid="file-threads">
+        {#each placed.outside as c (c.id)}<Thread {c} showLoc />{/each}
+        {#each fileForms as form (form)}<CommentForm fileKey={snap.selected} {form} />{/each}
+      </div>
+    {/if}
     {#if snap.fileError}
       <div class="note"><span class="err" data-content>{snap.fileError}</span></div>
-    {:else if !snap.content || snap.content.path !== snap.selected}
+    {:else if !content}
       <div class="note">{t('loading')}</div>
-    {:else if snap.content.too_large}
-      <div class="note" data-testid="snap-notice">{t('snapshot.tooLarge', { size: size(snap.content.size), max: size(2 << 20) })}</div>
-    {:else if snap.content.binary}
+    {:else if content.too_large}
+      <div class="note" data-testid="snap-notice">{t('snapshot.tooLarge', { size: size(content.size), max: size(2 << 20) })}</div>
+    {:else if content.binary}
       <div class="note" data-testid="snap-notice">{t('snapshot.binary')}</div>
-    {:else if snap.content.text === ''}
+    {:else if content.text === ''}
       <div class="note" data-testid="snap-notice">{t('snapshot.emptyFile')}</div>
     {:else}
-      <FileViewer path={snap.content.path} text={snap.content.text ?? ''} />
+      <FileViewer path={content.path} text={content.text ?? ''} threads={placed.lines}
+                  forms={forms.filter((f) => f.slot !== 'file')} onpick={commentOnLines} />
     {/if}
   </section>
 {/if}
@@ -57,5 +127,7 @@
   .file { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 20px; overflow: clip; }
   .fhead { position: sticky; top: var(--header-h); z-index: 5; display: flex; gap: 12px; align-items: center; padding: 8px 12px;
            background: var(--panel); border-bottom: 1px solid var(--border); }
+  .fhead .link { white-space: nowrap; }
   .path { font-family: var(--mono); font-size: 12.5px; flex: 1; overflow-wrap: anywhere; font-weight: 500; }
+  .outside { padding: 8px 16px 0; border-bottom: 1px solid var(--divider); }
 </style>

@@ -1,12 +1,20 @@
 import { tick } from 'svelte';
-import type { Ref } from '../types';
+import { t } from '../i18n/index.svelte';
+import { locText } from '../location';
+import { WORKTREE, type Ref } from '../types';
 import type { App } from './app.svelte';
 import { revealFile } from './reveal';
 
-/** Scrolls the diff to a chat reference and lights up its lines, or says why it can't. */
+/**
+ * Shows a chat reference and lights up its lines, or says why it can't: one made in the diff (it
+ * has a side) in the diff, one made in the Snapshot view in the snapshot of its revision.
+ */
 export async function jumpToRef(app: App, r: Ref) {
+  if (!r.target) return;
+  if (!r.target.side) return jumpInSnapshot(app, r);
   const { diff, ui, meta } = app;
-  const where = { loc: `${r.file}:${r.current_line ?? r.anchor?.line ?? ''}` };
+  const t0 = r.target;
+  const where = { loc: locText(r, t('loc.file').trim()) };
   if (ui.display !== 'diff') {
     ui.setDisplay('diff');
     await tick();
@@ -14,18 +22,39 @@ export async function jumpToRef(app: App, r: Ref) {
   // Showing the diff (for the first time, say, on a page opened in Snapshot) starts loading it:
   // look for the reference only in the view that load produces.
   await diff.settled();
-  const f = diff.view?.files.find((x) => (r.side === 'old' ? x.old_path : x.new_path) === r.file);
-  // Old-side lines belong to the revision the reference was made against, as in placeComments:
-  // the same line number in another old revision is other code.
-  const otherRev = r.side === 'old' && r.old_rev !== diff.view?.old_rev;
-  if (!f || r.outdated || otherRev || (r.branch && r.branch !== (diff.reviewBranch ?? meta.branch))) {
+  const v = diff.view;
+  // A reference to a commit's file belongs to the side showing that commit, as in placeComments:
+  // the same line number in another revision is other code.
+  const side = !v ? null : t0.rev === WORKTREE || t0.rev === v.new_rev ? 'new' : t0.rev === v.old_rev ? 'old' : null;
+  const f = side ? v?.files.find((x) => (side === 'old' ? x.old_path : x.new_path) === t0.path) : undefined;
+  if (!f || !side || r.outdated || (r.branch && r.branch !== (diff.reviewBranch ?? meta.branch))) {
     ui.showBanner(r.outdated ? 'banner.refChanged' : 'banner.refNotInView', where);
     return;
   }
   const sec = await revealFile(app, f);
   if (!sec || !r.current_line) return;
   await tick();
-  const row = sec.querySelector(`tr.ln[data-${r.side === 'old' ? 'o' : 'n'}="${r.current_line}"]`);
+  const row = sec.querySelector(`tr.ln[data-${side === 'old' ? 'o' : 'n'}="${r.current_line}"]`);
   row?.scrollIntoView({ block: 'center' });
-  ui.flashRange({ file: f.path, side: r.side ?? 'new', start: r.current_start || r.current_line, end: r.current_line });
+  ui.flashRange({ file: f.path, side, start: r.current_start || r.current_line, end: r.current_line });
+}
+
+/** Opens a reference's file in the snapshot of its revision and lights up its lines. */
+async function jumpInSnapshot(app: App, r: Ref) {
+  const { snap, ui } = app;
+  const t0 = r.target!;
+  if (ui.display !== 'snapshot') {
+    ui.setDisplay('snapshot');
+    await tick();
+  }
+  await snap.goto(t0.rev, t0.path);
+  if (snap.content?.path !== t0.path || r.outdated) {
+    ui.showBanner(r.outdated ? 'banner.refChanged' : 'banner.refNotInView', { loc: locText(r, t('loc.file').trim()) });
+    return;
+  }
+  if (!r.current_line) return;
+  await tick();
+  const row = document.querySelector(`[data-testid=viewer] tr.ln[data-line="${r.current_line}"]`);
+  row?.scrollIntoView({ block: 'center' });
+  ui.flashRange({ file: t0.path, side: 'new', start: r.current_start || r.current_line, end: r.current_line });
 }

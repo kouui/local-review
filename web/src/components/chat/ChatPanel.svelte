@@ -3,6 +3,7 @@
   import { t } from '../../lib/i18n/index.svelte';
   import { autofocus } from '../../lib/actions';
   import { linesLabel } from '../../lib/labels';
+  import { placeRequest, revTag } from '../../lib/location';
   import { useApp } from '../../lib/state/app.svelte';
   import ChatMessage from './ChatMessage.svelte';
 
@@ -38,7 +39,7 @@
     error = '';
     try {
       const ref = fromInput && ui.chatRef ? ui.chatRef : null;
-      await review.sendChat({ body, branch: ref ? ref.branch : diff.reviewBranch, ref });
+      await review.sendChat({ body, branch: ref ? ref.branch : diff.reviewBranch, ref: ref ? placeRequest(ref) : null });
       // The box stays editable while the message goes out: only clear what was sent, not
       // anything the reviewer typed or referenced in the meantime.
       if (fromInput && ui.chatText === typed && ui.chatRef === ref) {
@@ -87,7 +88,7 @@
   <div class="compose" data-form>
     {#if ui.chatRef}
       {@const r = ui.chatRef}
-      <span class="ref-chip">@<span data-content>{r.branch && r.branch !== diff.reviewBranch ? `[${r.branch}] ` : ''}{r.file}:{linesLabel(r.start_line, r.line)}</span>{r.side === 'old' ? t('loc.old') : ''}
+      <span class="ref-chip">@<span data-content>{r.branch && r.branch !== diff.reviewBranch ? `[${r.branch}] ` : ''}{r.path}{r.kind === 'file' ? t('loc.file') : `:${linesLabel(r.start_line, r.line)}`}{r.side !== 'old' && revTag(r.rev) ? ` ${revTag(r.rev)}` : ''}</span>{r.side === 'old' ? t('loc.old') : ''}
         <button class="x" onclick={() => (ui.chatRef = null)} title={t('chat.removeRef')} aria-label={t('chat.removeRef')}>✕</button></span>
     {/if}
     <textarea bind:value={ui.chatText} placeholder={t('chat.placeholder')} onkeydown={keydown} use:autofocus data-testid="chat-input"></textarea>

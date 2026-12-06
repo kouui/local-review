@@ -67,6 +67,8 @@ export interface DiffView {
   branch: string | null;
   old_rev: string;
   new_tree: string;
+  /** What the new side shows, as comment targets name it: 'worktree' or a commit sha. */
+  new_rev: string;
   label: string;
   commits: string[];
   files: FileDiff[];
@@ -78,6 +80,10 @@ export interface Commit {
   subject: string;
 }
 
+/** The live files, as a comment target's rev names them; any other rev is a commit sha. */
+export const WORKTREE = 'worktree';
+
+/** A lines selector's anchor: the last line, its text and context, and a range's span. */
 export interface Anchor {
   line: number;
   line_text: string;
@@ -87,14 +93,38 @@ export interface Anchor {
   range_text?: string[];
 }
 
-export interface Location {
-  file: string | null;
+export interface Quote {
+  exact: string;
+  prefix: string;
+  suffix: string;
+  /** Character offset (code points) where the quote started when it was made. */
+  position: number;
+}
+
+export type Selector =
+  | ({ type: 'lines' } & Anchor)
+  | ({ type: 'text-quote' } & Quote)
+  | { type: 'html-element'; css: string; tag: string; text: string; fallback?: Quote }
+  | { type: 'file' };
+
+/** The file a comment is about: its path, which version ('worktree' or a sha), the diff side. */
+export interface Target {
+  path: string;
+  rev: string;
   side: Side | null;
-  anchor: Anchor | null;
-  old_rev: string | null;
+}
+
+/** Where a location is in the content it was worked out against. */
+export interface Annotation {
   current_line?: number | null;
   current_start?: number | null;
   outdated?: boolean;
+}
+
+/** A part of a file (both null for a general comment), and where it is now. */
+export interface Location extends Annotation {
+  target: Target | null;
+  selector: Selector | null;
 }
 
 export interface Reply {
@@ -160,6 +190,17 @@ export interface FileContent {
   binary: boolean;
   too_large: boolean;
   text: string | null;
+  /** Git blob id of the content; "" when it is too large to read. */
+  hash: string;
+}
+
+/** The comments about one file's content (see /api/anchors), each placed in it. */
+export interface Anchors {
+  path: string;
+  rev: string;
+  commit: string | null;
+  hash: string;
+  comments: ({ id: string } & Annotation)[];
 }
 
 export interface Revs {
@@ -170,11 +211,13 @@ export interface Revs {
   commits: Commit[];
 }
 
-/** Where a new comment goes: a line or a start_line..line range on one side of a file. */
-export interface Target {
-  file: string;
-  side: Side;
-  line: number;
+/** Where a new comment goes: lines (line, or start_line..line) or the whole file, at a revision. */
+export interface Place {
+  path: string;
+  /** 'worktree' or a commit sha. */
+  rev: string;
+  side: Side | null;
+  kind: 'lines' | 'file';
+  line?: number;
   start_line?: number;
-  old_rev?: string;
 }
