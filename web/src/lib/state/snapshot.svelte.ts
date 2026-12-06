@@ -330,11 +330,17 @@ export class SnapshotStore {
       e.hash = fc.hash;
       e.saved = text;
       this.conflict = null;
-      if (this.selected === fc.path) {
+      // It is shown only while the working tree's copy is: a revision picked meanwhile (the same
+      // file in it, too) keeps its own content, and the read of it in flight.
+      if (this.rev === '' && this.selected === fc.path) {
         this.fileSeq++;
         this.content = fc;
         this.seen(fc);
         void this.loadAnchors();
+      } else if (this.diskFile?.path === fc.path) {
+        // Still, what is on disk is what was saved: back in the working tree, the editor's file
+        // isn't flagged as changed there while it is read again.
+        this.diskFile = { path: fc.path, hash: fc.hash };
       }
       this.onCommentsMoved?.();
     } catch (err) {

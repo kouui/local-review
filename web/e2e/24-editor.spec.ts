@@ -1,7 +1,8 @@
 // The plain-text editor of the Snapshot view's working tree: a file made from the tree's menu,
 // edited and saved with Ctrl+S (the disk has what the editor had); a save that finds the file
-// changed on disk asks whether to reload or overwrite; a new file made while another has unsaved
-// edits asks before the editor drops them; files that change on disk while shown are
+// changed on disk asks whether to reload or overwrite; a save that lands after a revision is
+// picked leaves that revision shown; a new file made while another has unsaved edits asks before
+// the editor drops them; files that change on disk while shown are
 // flagged, and so is the tree when files come and go.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -191,6 +192,67 @@ test('reload after a conflict found while another file is shown reloads the edit
   await page.unroute('**/api/file');
   rmSync(join(env.repo, a));
   rmSync(join(env.repo, b));
+});
+
+test('a save that lands after a revision of the same file is picked leaves that revision shown', async ({ page }) => {
+  const path = 'README.md';
+  const committed = disk(path);
+  const rev = env.commits.at(-1)!.slice(0, 12); // the commit that added it, as it is committed
+  // The save, the revision's read of the file and where its comments sit wait here until released
+  // (the latter so that what is shown is what the reads gave, not what a re-read mended later).
+  let releaseSave!: () => void;
+  let releaseRead!: () => void;
+  let releaseAnchors!: () => void;
+  const saveHeld = new Promise<void>((r) => (releaseSave = r));
+  const readHeld = new Promise<void>((r) => (releaseRead = r));
+  const anchorsHeld = new Promise<void>((r) => (releaseAnchors = r));
+  const held = (u: URL) => u.pathname.endsWith('/api/file') || u.pathname.endsWith('/api/anchors');
+  await page.route(held, async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (req.method() === 'PUT') await saveHeld;
+    else if (url.searchParams.get('rev')) await (url.pathname.endsWith('/api/file') ? readHeld : anchorsHeld);
+    await route.continue();
+  });
+  try {
+    await open(page);
+    await snapshotView(page);
+    await edit(page, path);
+    await page.getByTestId('editor-text').fill('saved while away\n');
+    const saved = page.waitForResponse((r) => r.url().includes('/api/file') && r.request().method() === 'PUT');
+    await page.keyboard.press('Control+s');
+
+    // The same file at the commit is asked for, and the save comes back before it does.
+    const read = page.waitForRequest((r) => r.url().includes('/api/file?') && !!new URL(r.url()).searchParams.get('rev'));
+    const picker = page.getByTestId('snap-rev');
+    await picker.fill(rev);
+    await picker.press('Enter');
+    await read;
+    releaseSave();
+    expect((await saved).status()).toBe(200);
+    expect(disk(path)).toBe('saved while away\n');
+    releaseRead();
+
+    // The commit's copy is what is shown, not the working tree's saved one.
+    await expect(page.getByTestId('snap-meta')).toContainText(rev);
+    await expect(page.getByTestId('snap-file')).toHaveAttribute('data-path', path);
+    await expect(page.getByTestId('viewer')).toContainText('Works out tips and splits bills.');
+    await expect(page.getByTestId('viewer')).not.toContainText('saved while away');
+    await expect(page.locator('main')).not.toContainText('加载中');
+    releaseAnchors();
+
+    // Back in the working tree, the editor has the saved text, with nothing unsaved.
+    await page.getByTestId('snap-working').click();
+    await expect(page.getByTestId('editor-text')).toHaveValue('saved while away\n');
+    await expect(page.getByTestId('dirty')).toBeHidden();
+    expect(await page.getByTestId('file-changed').count()).toBe(0);
+  } finally {
+    releaseSave();
+    releaseRead();
+    releaseAnchors();
+    await page.unroute(held);
+    writeFileSync(join(env.repo, path), committed);
+  }
 });
 
 test('leaving the page with unsaved edits asks first', async ({ page }) => {
