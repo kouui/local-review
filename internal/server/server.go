@@ -19,6 +19,7 @@ import (
 	"github.com/kouui/local-review/internal/hub"
 	"github.com/kouui/local-review/internal/review"
 	"github.com/kouui/local-review/internal/textutil"
+	"github.com/kouui/local-review/internal/workspace"
 )
 
 // Server serves the hub's worktrees and the UI: index.html at /w/<id>/ and the files it loads at
@@ -114,6 +115,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.get(w, r)
 	case http.MethodPost:
 		s.post(w, r)
+	case http.MethodPut:
+		s.put(w, r)
 	default:
 		s.send(w, http.StatusNotImplemented, []byte("unsupported method"), "text/plain")
 	}
@@ -192,7 +195,12 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request) {
 	case p == "/api/revs":
 		v, err = app.Repo.RecentRevs()
 	case p == "/api/version":
-		v = map[string]any{"v": app.Repo.Store.Version(), "watching": app.Repo.Store.Watching()}
+		v, err = version(app.Repo, q)
+	case p == "/api/fs/trash":
+		var items []review.TrashItem
+		if items, err = app.Repo.Trash(); err == nil {
+			v = map[string]any{"items": items}
+		}
 	default:
 		s.json(w, map[string]string{"error": "not found"}, http.StatusNotFound)
 		return
@@ -283,6 +291,24 @@ func diff(app *hub.App, q map[string]string) (any, error) {
 	return app.Repo.ComputeDiff(o)
 }
 
+// version is what the page polls once a second: the state's version, and when asked, what the
+// working tree's file list (tree=1) and one of its files (path) are now, so the Snapshot view can
+// tell they changed on disk.
+func version(repo *review.Repo, q map[string]string) (any, error) {
+	out := map[string]any{"v": repo.Store.Version(), "watching": repo.Store.Watching()}
+	if q["tree"] == "1" {
+		t, err := repo.SnapshotTree("")
+		if err != nil {
+			return nil, err
+		}
+		out["tree"] = t.Version
+	}
+	if p, ok := q["path"]; ok {
+		out["file"] = repo.FileVersion(p)
+	}
+	return out, nil
+}
+
 type commentsResponse struct {
 	V           int64                 `json:"v"`
 	Comments    []*review.Comment     `json:"comments"`
@@ -355,6 +381,9 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request) {
 		}
 	case m != nil:
 		v, err = repo.UpdateComment(m[1], m[2], data)
+	case strings.HasPrefix(p, "/api/fs/"):
+		s.fileOp(w, repo, strings.TrimPrefix(p, "/api/fs/"), data)
+		return
 	default:
 		s.json(w, map[string]string{"error": "not found"}, http.StatusNotFound)
 		return
@@ -399,4 +428,114 @@ func (s *Server) attach(w http.ResponseWriter, data review.Data) {
 		return
 	}
 	s.json(w, map[string]string{"id": id, "url": "/w/" + id + "/"}, http.StatusOK)
+}
+
+// fileOp is one of the Snapshot view's file operations on the working tree:
+//
+//	create  {path, text?}        a new file (with the folders on the way)
+//	mkdir   {path}               a new folder (likewise)
+//	rename  {from, to}           rename or move a file or folder; its comments go along
+//	copy    {from, to, rename?}  copy one (a folder with what is in it); with rename, a taken
+//	                             name gets " (copy)" instead of failing
+//	delete  {path}               move one to the trash; restore {id} puts it back
+//
+// Each answers {path} (the trash item for delete and restore). Refused paths are 400 or 403, a
+// taken name 409 and a missing entry 404.
+func (s *Server) fileOp(w http.ResponseWriter, repo *review.Repo, op string, data review.Data) {
+	str := func(key string) string {
+		v, _ := data[key].(string)
+		return v
+	}
+	for _, key := range []string{"path", "from", "to", "text", "id"} {
+		if _, err := data.Str(key); err != nil {
+			s.fsFail(w, err)
+			return
+		}
+	}
+	var v any
+	var p string
+	var err error
+	switch op {
+	case "create":
+		p, err = repo.CreateFile(str("path"), str("text"))
+	case "mkdir":
+		p, err = repo.Mkdir(str("path"))
+	case "rename":
+		p, err = repo.Rename(str("from"), str("to"))
+	case "copy":
+		p, err = repo.Copy(str("from"), str("to"), review.Truthy(data["rename"]))
+	case "delete":
+		v, err = repo.Delete(str("path"))
+	case "restore":
+		v, err = repo.Restore(str("id"))
+	default:
+		s.json(w, map[string]string{"error": "not found"}, http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		s.fsFail(w, err)
+		return
+	}
+	if v == nil {
+		v = map[string]string{"path": p}
+	}
+	s.json(w, v, http.StatusOK)
+}
+
+// fsFail answers a failed file operation with a status that says why.
+func (s *Server) fsFail(w http.ResponseWriter, err error) {
+	var conflict *review.ConflictError
+	code := http.StatusBadRequest
+	body := map[string]string{"error": err.Error()}
+	switch {
+	case errors.As(err, &conflict):
+		code, body["hash"] = http.StatusConflict, conflict.Hash
+	case errors.Is(err, workspace.ErrOutside), errors.Is(err, workspace.ErrGitDir), errors.Is(err, review.ErrNotEditable):
+		code = http.StatusForbidden
+	case errors.Is(err, fs.ErrExist):
+		code = http.StatusConflict
+	case errors.Is(err, fs.ErrNotExist):
+		code = http.StatusNotFound
+	}
+	s.json(w, body, code)
+}
+
+// put saves a file from the editor: {path, text}, with If-Match: the hash the file had when it
+// was opened (FileContent.hash), or * to overwrite whatever is there. A file changed since is a
+// 409 with its hash now; the answer is the file as saved. Like POSTs, it needs X-Local-Review: 1.
+func (s *Server) put(w http.ResponseWriter, r *http.Request) {
+	if !hostOK(r) || r.Header.Get("X-Local-Review") != "1" {
+		forbidden(s, w)
+		return
+	}
+	app, p, ok := s.resolve(w, r.URL.Path)
+	if !ok {
+		return
+	}
+	if p != "/api/file" {
+		s.json(w, map[string]string{"error": "not found"}, http.StatusNotFound)
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 4*review.MaxFileSize))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	data, err := review.DecodeData(raw)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	path, ok1 := data["path"].(string)
+	text, ok2 := data["text"].(string)
+	if !ok1 || !ok2 {
+		s.fail(w, errors.New("path and text must be strings"))
+		return
+	}
+	fc, err := app.Repo.SaveFile(path, strings.Trim(strings.TrimPrefix(r.Header.Get("If-Match"), "W/"), `"`), text)
+	if err != nil {
+		s.fsFail(w, err)
+		return
+	}
+	s.json(w, fc, http.StatusOK)
 }
