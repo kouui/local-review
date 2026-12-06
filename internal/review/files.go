@@ -34,8 +34,9 @@ func (e *ConflictError) Error() string {
 	return "the file changed on disk since it was opened"
 }
 
-// ErrNotEditable is returned by SaveFile for a file the editor doesn't open: too large or binary.
-var ErrNotEditable = errors.New("this file is read-only here: it is too large or not text")
+// ErrNotEditable is returned by SaveFile for a file the editor doesn't open: too large, binary,
+// not UTF-8, or with mixed line endings (see editableText).
+var ErrNotEditable = errors.New("this file is read-only here: it is too large, not UTF-8 text, or has mixed line endings")
 
 // liveLocations is every comment's and chat reference's location that follows the checked-out
 // working tree's file: not a commit's file, not the old side of a diff, not another stack
@@ -115,11 +116,16 @@ func (r *Repo) SaveFile(p, ifMatch, text string) (*FileContent, error) {
 		if err != nil {
 			return false, err
 		}
-		if (data == nil && size > MaxFileSize) || IsBinary(data) {
+		if data == nil && size > MaxFileSize {
 			return false, ErrNotEditable
 		}
+		// A file changed since it was opened is a conflict first, even if it is now one the
+		// editor doesn't open: the editor offers to reload it, and an overwrite is refused below.
 		if now := blobID(data); ifMatch != "*" && now != ifMatch {
 			return false, &ConflictError{Hash: now}
+		}
+		if !editableText(data) {
+			return false, ErrNotEditable
 		}
 		if err := r.WS.WriteFile(p, []byte(text)); err != nil {
 			return false, err

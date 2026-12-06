@@ -159,6 +159,13 @@ func oneLineEnding(data []byte) bool {
 	return crlf == cr && crlf == bytes.Count(data, []byte("\n"))
 }
 
+// editableText reports whether the editor opens (and so may write back) a working-tree file with
+// this content: text, not binary, that is valid UTF-8 with one kind of line ending (the editor
+// writes back the one it read). SnapshotFile (FileContent.Editable) and SaveFile both go by it.
+func editableText(data []byte) bool {
+	return !IsBinary(data) && utf8.Valid(data) && oneLineEnding(data)
+}
+
 // IsBinary is git's heuristic: a NUL byte in the first 8000 bytes.
 func IsBinary(data []byte) bool {
 	return bytes.IndexByte(data[:min(len(data), 8000)], 0) >= 0
@@ -274,7 +281,7 @@ func fileContent(p, rev string, data []byte, size int64) *FileContent {
 	default:
 		text := textutil.DecodeUTF8(data)
 		out.Text = &text
-		out.Editable = rev == "" && utf8.Valid(data) && oneLineEnding(data)
+		out.Editable = rev == "" && editableText(data)
 	}
 	if !out.TooLarge {
 		out.Hash = blobID(data)

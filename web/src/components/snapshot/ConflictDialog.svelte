@@ -1,6 +1,7 @@
 <script lang="ts">
   // Shown when a save finds the file changed on disk since it was opened: reload it (dropping the
-  // edits) or overwrite it with them.
+  // edits) or overwrite it with them. An overwrite that fails (the file is now one the editor
+  // doesn't open, say) says why here, not behind the dialog.
   import { t } from '../../lib/i18n/index.svelte';
   import { useApp } from '../../lib/state/app.svelte';
 
@@ -16,6 +17,9 @@
 <dialog bind:this={dlg} onclose={() => (snap.conflict = null)} data-testid="conflict-dialog">
   <h3>{t('editor.conflictTitle')}</h3>
   <p data-content>{t('editor.conflictInfo', { path: snap.editing?.path ?? '' })}</p>
+  {#if snap.saveError}
+    <p class="err" data-testid="conflict-error" data-content>{t('editor.saveFailed', { error: snap.saveError })}</p>
+  {/if}
   <div class="btns">
     <button onclick={() => (snap.conflict = null)}>{t('cancel')}</button>
     <button onclick={() => void snap.reloadFile()} data-act="conflict-reload">{t('editor.conflictReload')}</button>

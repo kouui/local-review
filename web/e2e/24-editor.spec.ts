@@ -117,6 +117,33 @@ test('a save that finds the file changed on disk asks: overwrite saves mine, rel
   expect(disk(path)).toBe('settled\n');
 });
 
+test('overwrite refuses a file changed on disk into one the editor does not open, and says why', async ({ page }) => {
+  const path = `${DIR}/latin1.txt`;
+  writeFileSync(join(env.repo, path), 'plain\n');
+  await open(page);
+  await snapshotView(page);
+  await edit(page, path);
+  const dialog = page.getByTestId('conflict-dialog');
+
+  // The agent rewrites it in Latin-1: no longer text the editor opens, so not one it may write.
+  const latin1 = Buffer.from('caf\xe9\n', 'latin1');
+  writeFileSync(join(env.repo, path), latin1);
+  await page.getByTestId('editor-text').fill('mine\n');
+  await page.keyboard.press('Control+s');
+  await expect(dialog).toBeVisible();
+  await dialog.locator('[data-act="conflict-overwrite"]').click();
+  await expect(dialog.getByTestId('conflict-error')).toContainText('read-only');
+  await expect(dialog).toBeVisible();
+  expect(readFileSync(join(env.repo, path)).equals(latin1)).toBe(true);
+
+  // Reload shows the file as it is, read-only.
+  await dialog.locator('[data-act="conflict-reload"]').click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByTestId('editor')).toBeHidden();
+  await expect(page.getByTestId('snap-file').locator('[data-act="edit"]')).toBeDisabled();
+  rmSync(join(env.repo, path));
+});
+
 test('leaving the page with unsaved edits asks first', async ({ page }) => {
   await open(page);
   await snapshotView(page);

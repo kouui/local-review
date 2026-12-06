@@ -161,11 +161,30 @@ func TestSaveFileChecksTheHashAndMovesComments(t *testing.T) {
 	}
 }
 
+// A file the editor doesn't open is read-only to a save too, even one with If-Match: * (the
+// conflict dialog's Overwrite, after the file changed on disk into one the editor can't open).
 func TestEditable(t *testing.T) {
 	f := setup(t)
 	for name, want := range map[string]bool{"lf.txt": true, "crlf.txt": true, "mixed.txt": false, "cr.txt": false, "latin1.txt": false} {
-		f.Write(name, map[string]string{"lf.txt": "a\nb\n", "crlf.txt": "a\r\nb\r\n", "mixed.txt": "a\r\nb\n", "cr.txt": "a\rb", "latin1.txt": "caf\xe9\n"}[name])
-		eq(t, must[*FileContent](t)(f.repo.SnapshotFile(name, "")).Editable, want)
+		text := map[string]string{"lf.txt": "a\nb\n", "crlf.txt": "a\r\nb\r\n", "mixed.txt": "a\r\nb\n", "cr.txt": "a\rb", "latin1.txt": "caf\xe9\n"}[name]
+		f.Write(name, text)
+		fc := must[*FileContent](t)(f.repo.SnapshotFile(name, ""))
+		eq(t, fc.Editable, want)
+		_, err := f.repo.SaveFile(name, fc.Hash, "x\n")
+		if errors.Is(err, ErrNotEditable) == want {
+			t.Errorf("saving %s (editable %v): %v", name, want, err)
+		}
+		if !want {
+			eq(t, f.read(name), text)
+			if _, err := f.repo.SaveFile(name, "*", "x\n"); !errors.Is(err, ErrNotEditable) {
+				t.Errorf("overwriting %s: %v", name, err)
+			}
+			// Opened before it changed into this: a conflict, which the editor offers to reload.
+			var conflict *ConflictError
+			if _, err := f.repo.SaveFile(name, blobID([]byte("a\n")), "x\n"); !errors.As(err, &conflict) || conflict.Hash != fc.Hash {
+				t.Errorf("saving %s opened before it changed: %v", name, err)
+			}
+		}
 	}
 	eq(t, must[*FileContent](t)(f.repo.SnapshotFile("Foo.kt", "main")).Editable, false)
 }
