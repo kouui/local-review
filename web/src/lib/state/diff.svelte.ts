@@ -65,6 +65,8 @@ export class DiffStore {
   }
 
   setMode(mode: DiffMode) {
+    // Choosing the mode already shown changes nothing (the refresh button reloads it).
+    if (mode === this.mode) return;
     this.mode = mode;
     this.prefs.set('mode', mode);
     void this.load();

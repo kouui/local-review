@@ -86,7 +86,8 @@
     <Sidebar />
     <Resizer />
   {/if}
-  <main>
+  <!-- Busy while the view shown is loading: for assistive tech, and for tests to wait on. -->
+  <main aria-busy={ui.display === 'diff' ? diff.loading : snap.loadingTree || snap.loadingFile}>
     {#if ui.display === 'diff'}
       <DiffPane />
     {:else}
