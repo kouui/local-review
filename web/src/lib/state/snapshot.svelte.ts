@@ -33,11 +33,17 @@ export class SnapshotStore {
   setRev(rev: string) {
     this.rev = rev.trim();
     this.prefs.set('snapRev', this.rev);
+    // What's on screen is another revision's file: drop it rather than show it under this label.
+    this.content = null;
+    this.fileError = null;
     void this.load();
   }
 
   async load(): Promise<void> {
     const seq = ++this.seq;
+    // A read still in flight is for the tree being replaced; its answer must not land here.
+    this.fileSeq++;
+    this.loadingFile = false;
     this.loadingTree = true;
     this.treeError = null;
     try {
@@ -54,6 +60,9 @@ export class SnapshotStore {
     }
     if (this.selected && this.tree.files.includes(this.selected)) await this.open(this.selected);
     else {
+      // The file isn't in this revision: nothing is selected, instead of waiting for it forever.
+      this.selected = null;
+      this.prefs.set('snapFile', null);
       this.content = null;
       this.fileError = null;
     }
