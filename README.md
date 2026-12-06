@@ -1,6 +1,6 @@
 # local-review
 
-Local, GitHub-style review for agent-written changes. You review in a browser and leave line comments, or chat with the agent in a side panel; the agent reads them and replies from the CLI. No push required. Python 3 stdlib only.
+Local, GitHub-style review for agent-written changes. You review in a browser and leave line comments, or chat with the agent in a side panel; the agent reads them and replies from the CLI. No push required. One self-contained binary.
 
 ![local-review UI: a review thread with the agent's reply inline in a syntax-highlighted diff, with the file list split into code, tests, resources and project files](docs/screenshot.png)
 
@@ -8,10 +8,14 @@ Local, GitHub-style review for agent-written changes. You review in a browser an
 
 ## Install
 
+local-review is a single Go binary with the UI built in; it needs only `git` at run time. Build it with Go 1.24 or later:
+
 ```sh
 git clone git@github.com:wmbest2/local-review.git ~/tools/local-review
-ln -s ~/tools/local-review/local_review.py ~/.local/bin/local-review      # anywhere on PATH
+cd ~/tools/local-review && go build -o ~/.local/bin/local-review ./cmd/local-review   # anywhere on PATH
 ```
+
+(or `go install github.com/kouui/local-review/cmd/local-review@latest`). The Python version, `local_review.py`, still works the same way (`ln -s ~/tools/local-review/local_review.py ~/.local/bin/local-review`) and shares the same state files; it will be removed once the Go version has replaced it.
 
 ## Use
 
@@ -129,7 +133,7 @@ local-review clean --all      # discard this worktree's whole review (refuses wi
 Snapshots that no worktree refers to anymore (e.g. the worktree was deleted) are pruned automatically each time `local-review` starts, once they're over an hour old. `clean` prunes them too. `state.json` and `archive.json` live in the worktree's git dir, so `git worktree remove` deletes them.
 
 ## Watching
-**Several worktrees, one server.** Run `local-review serve` in each worktree. The first starts the server (on `--port`, default 7400); the others find it on that port and attach to it, and each opens at `/w/<worktree>/`. A switcher next to the title jumps between them (the branch, with the worktree name on hover). Comments, chat and watchers stay per worktree, in each repo's git dir. The server remembers what was attached (`~/.local-review/worktrees.json`, or `$LOCAL_REVIEW_HOME`), so a restart serves them all again; `local-review detach` stops serving the current worktree (and `local-review clean`, which you run when the work is done, does it too), and `local-review worktrees` lists them. Stopping the server stops every review, though the comments are kept.
+**Several worktrees, one server.** Run `local-review serve` in each worktree. The first starts the server (on `--port`, default 7400); the others find it on that port and attach to it, and each opens at `/w/<worktree>/`. If another program holds the port, `serve` says so and exits; pass `--port` to use another. A switcher next to the title jumps between them (the branch, with the worktree name on hover). Comments, chat and watchers stay per worktree, in each repo's git dir. The server remembers what was attached (`~/.local-review/worktrees.json`, or `$LOCAL_REVIEW_HOME`), so a restart serves them all again; `local-review detach` stops serving the current worktree (and `local-review clean`, which you run when the work is done, does it too), and `local-review worktrees` lists them. Stopping the server stops every review, though the comments are kept.
 
 ![The worktree switcher at the top of the file tree, listing two worktrees on one server](docs/worktrees.png)
 
@@ -142,4 +146,11 @@ Snapshots that no worktree refers to anymore (e.g. the worktree was deleted) are
 Uses highlight.js 11.12.0 (BSD-3-Clause), vendored in `vendor/` and served locally, so it works offline. Each hunk is highlighted as one block, so multi-line comments and strings render correctly. A hunk that starts partway through a block comment can be mis-highlighted; set **Context** to "Full file" to fix that.
 
 ## Tests
-`python3 test_local_review.py && node test_highlight.js`
+
+```sh
+go vet ./... && go test ./...   # the Go version
+node test_highlight.js          # the UI's syntax highlighting
+python3 test_local_review.py    # the Python version
+scripts/parity.sh               # the Go and Python versions answer the same requests identically
+scripts/smoke.sh                # the built binary, run from outside the repo, serves the UI on :7400
+```
