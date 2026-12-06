@@ -15,8 +15,9 @@ agent 写代码的速度，远远超过你 review 的速度。常见的做法无
 ## 快速上手
 
 ```sh
-# 从 Releases 下载二进制（Linux、macOS；Windows 尽力支持；amd64、arm64），例如
-curl -fsSL https://github.com/kouui/local-review/releases/download/v0.1.0/local-review_0.1.0_linux_amd64.tar.gz | tar xz local-review
+# 从 Releases 下载对应平台的二进制（Linux、macOS；Windows 尽力支持；amd64、arm64），
+# 放进 PATH 里的目录，例如 /usr/local/bin（不想用 sudo，也可以放进已在 PATH 里的 ~/.local/bin）：
+curl -fsSL https://github.com/kouui/local-review/releases/download/v0.1.0/local-review_0.1.0_linux_amd64.tar.gz | sudo tar xz -C /usr/local/bin local-review
 # 或者用 Go 1.24+ 构建
 go install github.com/kouui/local-review/cmd/local-review@latest
 # 然后在 agent 干活的仓库或 worktree 里，打开 review 页面：
