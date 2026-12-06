@@ -406,30 +406,49 @@ func annotation(start, end int, ok bool) *Annotation {
 	return ann
 }
 
-// contentCache reads each (branch, rev, path) once.
+// contentCache reads each (branch, rev, path) once, and asks whether a file exists without
+// reading it when that is all a location needs.
 type contentCache struct {
-	r     *Repo
-	files map[[3]string]*anchor.Content
+	r      *Repo
+	files  map[[3]string]*anchor.Content
+	exists map[[3]string]bool
 }
 
-func (cc *contentCache) get(branch, rev, path string) *anchor.Content {
+func cacheKey(branch, rev, path string) [3]string {
 	if rev != Worktree {
 		branch = ""
 	}
-	k := [3]string{branch, rev, path}
+	return [3]string{branch, rev, path}
+}
+
+func (cc *contentCache) get(branch, rev, path string) *anchor.Content {
+	k := cacheKey(branch, rev, path)
 	c, seen := cc.files[k]
 	if !seen {
-		c = cc.r.fileContent(branch, rev, path)
+		c = cc.r.fileContent(k[0], rev, path)
 		cc.files[k] = c
 	}
 	return c
+}
+
+func (cc *contentCache) has(branch, rev, path string) bool {
+	k := cacheKey(branch, rev, path)
+	if c, seen := cc.files[k]; seen {
+		return c != nil
+	}
+	ok, seen := cc.exists[k]
+	if !seen {
+		ok = cc.r.fileExists(k[0], rev, path)
+		cc.exists[k] = ok
+	}
+	return ok
 }
 
 // annotate works out where each location is now in its own target (current_line, current_start)
 // and whether it is gone (outdated): a range follows its last line, a quote its text; a file is
 // there while the file exists. Locations on a fixed revision stay where they were made.
 func (r *Repo) annotate(items []anchored) {
-	cache := &contentCache{r: r, files: map[[3]string]*anchor.Content{}}
+	cache := &contentCache{r: r, files: map[[3]string]*anchor.Content{}, exists: map[[3]string]bool{}}
 	for _, it := range items {
 		loc := it.location()
 		if loc.Type() == "" {
@@ -437,6 +456,11 @@ func (r *Repo) annotate(items []anchored) {
 			continue
 		}
 		t := loc.Target
+		if loc.Type() == anchor.TypeFile && !loc.fixed() {
+			// A whole-file comment is there while the file is: don't load a file that may be big.
+			it.annotate(annotation(0, 0, cache.has(it.branchName(), t.Rev, t.Path)))
+			continue
+		}
 		it.annotate(annotation(position(loc, func() *anchor.Content { return cache.get(it.branchName(), t.Rev, t.Path) })))
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/kouui/local-review/internal/testutil"
+	"github.com/kouui/local-review/internal/workspace"
 )
 
 // at is a version 2 comment request.
@@ -125,4 +126,36 @@ func TestChatAboutASnapshot(t *testing.T) {
 	out := f.chat(ChatOptions{All: true})
 	contains(t, out, "UNANSWERED about Foo.kt:5-6 @"+main[:8]+"\n\n```\n  2 |     return 1\n  3 | }\n  4 | \n> 5 | fun b() {\n> 6 |     return 2\n  7 | }\n```")
 	contains(t, out, "UNANSWERED about New File.md (file)\n\nAnd this file?")
+}
+
+// readCounter is a workspace that records which files were read whole.
+type readCounter struct {
+	workspace.Workspace
+	read []string
+}
+
+func (w *readCounter) ReadFile(rel string) ([]byte, error) {
+	w.read = append(w.read, rel)
+	return w.Workspace.ReadFile(rel)
+}
+
+// A whole-file comment on the live files is there while the file is: annotating it only checks
+// that the file exists and never loads it (it may be big).
+func TestFileCommentsDontReadTheFile(t *testing.T) {
+	f := setup(t)
+	f.Write("big.bin", strings.Repeat("\x00\xff", 1000))
+	c := f.add(at("Too big", "big.bin", "", fileSel))
+	w := &readCounter{Workspace: f.repo.WS}
+	f.repo.WS = w
+	f.repo.AnnotateComments([]*Comment{c})
+	if c.Annotation == nil || c.Annotation.Outdated || len(w.read) != 0 {
+		t.Fatalf("annotation %+v, read %v", c.Annotation, w.read)
+	}
+	if err := os.Remove(filepath.Join(f.Dir, "big.bin")); err != nil {
+		t.Fatal(err)
+	}
+	f.repo.AnnotateComments([]*Comment{c})
+	if !c.Annotation.Outdated || len(w.read) != 0 {
+		t.Fatalf("annotation %+v, read %v", c.Annotation, w.read)
+	}
 }
