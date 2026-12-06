@@ -40,3 +40,33 @@ func TestSnapshotSeesRacySameSizeEdits(t *testing.T) {
 	}
 }
 
+func TestTreeAndWorkingFiles(t *testing.T) {
+	r := testutil.Standard(t)
+	repo, err := Open(r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := repo.TreeFiles("main")
+	if err != nil || strings.Join(files, ",") != "Foo.kt,Gone.txt" {
+		t.Fatalf("TreeFiles: %v %v", files, err)
+	}
+	if _, err := repo.TreeFiles("-x"); err == nil {
+		t.Fatal("an option-like revision was accepted")
+	}
+	files, err = repo.WorkingFiles()
+	if err != nil || strings.Join(files, ",") != "Foo.kt,New File.md" {
+		t.Fatalf("WorkingFiles: %v %v", files, err)
+	}
+	data, size, ok, err := repo.RevFile("main", "Foo.kt", 1<<20)
+	if err != nil || !ok || size != int64(len(testutil.FooV1)) || string(data) != testutil.FooV1 {
+		t.Fatalf("RevFile: %q %d %v %v", data, size, ok, err)
+	}
+	if data, size, ok, _ := repo.RevFile("main", "Foo.kt", 3); !ok || data != nil || size != int64(len(testutil.FooV1)) {
+		t.Fatalf("RevFile over the limit: %q %d %v", data, size, ok)
+	}
+	for _, p := range []string{"Nope", "", "Foo.kt/x"} {
+		if _, _, ok, err := repo.RevFile("main", p, 100); ok || err != nil {
+			t.Fatalf("RevFile(%q): %v %v", p, ok, err)
+		}
+	}
+}

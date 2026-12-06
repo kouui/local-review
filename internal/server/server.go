@@ -171,6 +171,16 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request) {
 		}
 	case p == "/api/comments":
 		v, err = comments(app)
+	case p == "/api/tree":
+		v, err = app.Repo.SnapshotTree(q["rev"])
+	case p == "/api/file":
+		if q["path"] == "" {
+			err = errors.New("path is required")
+		} else {
+			v, err = app.Repo.SnapshotFile(q["path"], q["rev"])
+		}
+	case p == "/api/revs":
+		v, err = app.Repo.RecentRevs()
 	case p == "/api/version":
 		v = map[string]any{"v": app.Repo.Store.Version(), "watching": app.Repo.Store.Watching()}
 	default:

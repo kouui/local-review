@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/kouui/local-review/internal/textutil"
@@ -182,4 +184,99 @@ func (r *Repo) RevFileLines(rev, path string) (lines []string, ok bool) {
 		return nil, false
 	}
 	return textutil.SplitLines(out), true
+}
+
+// runBytes runs git in the worktree root and returns its raw stdout.
+func (r *Repo) runBytes(args ...string) ([]byte, error) {
+	cmd := exec.Command("git", append([]string{"-c", "core.quotePath=false"}, args...)...)
+	cmd.Dir = r.Root
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("git %s failed: %s", strings.Join(args, " "), textutil.Strip(textutil.DecodeUTF8(stderr.Bytes())))
+	}
+	return stdout.Bytes(), nil
+}
+
+func splitZ(out []byte) []string {
+	var names []string
+	for _, b := range bytes.Split(out, []byte{0}) {
+		if len(b) > 0 {
+			names = append(names, textutil.DecodeUTF8(b))
+		}
+	}
+	return names
+}
+
+// ErrUnknownRev is returned for a revision that names no commit.
+var ErrUnknownRev = errors.New("unknown revision")
+
+// TreeFiles lists the files (blobs and symlinks, not submodules) in a commit's tree, in git's
+// order. The revision is verified first, so a caller can pass one straight from a request.
+func (r *Repo) TreeFiles(rev string) ([]string, error) {
+	sha := r.Rev(rev)
+	if sha == "" {
+		return nil, fmt.Errorf("%w: %s", ErrUnknownRev, rev)
+	}
+	out, err := r.runBytes("ls-tree", "-r", "-z", "--full-tree", sha)
+	if err != nil {
+		return nil, err
+	}
+	files := []string{}
+	for _, entry := range splitZ(out) {
+		meta, name, ok := strings.Cut(entry, "\t")
+		if f := strings.Fields(meta); ok && len(f) == 3 && f[1] == "blob" {
+			files = append(files, name)
+		}
+	}
+	return files, nil
+}
+
+// WorkingFiles lists the working tree's files the way a snapshot sees them: tracked and
+// untracked, minus ignored ones (git ls-files -co --exclude-standard), sorted, without files
+// deleted from disk and without submodule directories.
+func (r *Repo) WorkingFiles() ([]string, error) {
+	out, err := r.runBytes("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	if err != nil {
+		return nil, err
+	}
+	names := splitZ(out)
+	sort.Strings(names)
+	files := []string{}
+	for i, name := range names {
+		if i > 0 && names[i-1] == name {
+			continue // a conflicted file has one index entry per stage
+		}
+		if fi, err := os.Lstat(filepath.Join(r.Root, filepath.FromSlash(name))); err != nil || fi.IsDir() {
+			continue
+		}
+		files = append(files, name)
+	}
+	return files, nil
+}
+
+// RevFile reads a file at a revision. It returns the blob's size, and its content only when the
+// size is at most limit (nil otherwise); ok is false when the revision has no such file. The
+// revision is verified first, so a caller can pass one straight from a request.
+func (r *Repo) RevFile(rev, path string, limit int64) (data []byte, size int64, ok bool, err error) {
+	sha := r.Rev(rev)
+	if sha == "" {
+		return nil, 0, false, fmt.Errorf("%w: %s", ErrUnknownRev, rev)
+	}
+	spec := sha + ":" + path
+	if textutil.Strip(r.Try("cat-file", "-t", spec)) != "blob" {
+		return nil, 0, false, nil
+	}
+	s, err := r.Run("cat-file", "-s", spec)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	if size, err = strconv.ParseInt(textutil.Strip(s), 10, 64); err != nil {
+		return nil, 0, false, err
+	}
+	if size > limit {
+		return nil, size, true, nil
+	}
+	data, err = r.runBytes("cat-file", "blob", spec)
+	return data, size, err == nil, err
 }
