@@ -96,6 +96,9 @@ type Hub struct {
 	mu   sync.Mutex
 	ids  []string
 	apps map[string]*App
+	// saveMu serializes Save, so a save that read an older set of worktrees can't finish after a
+	// newer one and overwrite it.
+	saveMu sync.Mutex
 }
 
 // New returns an empty hub.
@@ -195,8 +198,12 @@ func (h *Hub) Listing() []Entry {
 	return out
 }
 
-// Save writes the attached worktrees' specs to the hub file.
+// Save writes the attached worktrees' specs to the hub file. Saves are serialized and the file
+// is replaced atomically, so concurrent attaches and detaches always leave the latest set, and a
+// crash mid-write never leaves a half-written file behind.
 func (h *Hub) Save() error {
+	h.saveMu.Lock()
+	defer h.saveMu.Unlock()
 	h.mu.Lock()
 	specs := []Spec{}
 	for _, id := range h.ids {
@@ -205,14 +212,31 @@ func (h *Hub) Save() error {
 		}
 	}
 	h.mu.Unlock()
-	if err := os.MkdirAll(filepath.Dir(File()), 0o777); err != nil {
+	dir := filepath.Dir(File())
+	if err := os.MkdirAll(dir, 0o777); err != nil {
 		return err
 	}
 	data, err := textutil.JSONIndent(specs, " ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(File(), data, 0o666)
+	tmp, err := os.CreateTemp(dir, "worktrees-*.json.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	// CreateTemp makes the file 0600; keep the permissions the hub file has always had.
+	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), File())
 }
 
 // Load attaches the worktrees in the hub file, skipping any that no longer resolve (the
