@@ -3,7 +3,8 @@
 import { SvelteSet } from 'svelte/reactivity';
 import { getGlobal, setGlobal, type Prefs } from '../prefs';
 import type { Key, Params } from '../i18n/index.svelte';
-import type { Side, Target } from '../types';
+import { samePlace } from '../location';
+import type { Place, Side } from '../types';
 
 export type Display = 'diff' | 'snapshot';
 
@@ -18,11 +19,11 @@ export interface Range {
 export interface CommentForm {
   /** Where the form sits: `<side>:<line>` under a line, or `file` above the file's lines. */
   slot: string;
-  /** The diff view it was opened in (DiffStore.viewKey); it only shows, and saves, there. */
+  /** The view it was opened in (DiffStore.viewKey, SnapshotStore.viewKey); it only shows there. */
   view: string;
   /** The branch its comment belongs to, fixed when it was opened (the stack branch, or null). */
   branch: string | null;
-  target: Target;
+  target: Place;
   text: string;
   error: string;
 }
@@ -50,12 +51,14 @@ export class UiStore {
   /** A range lit up for a moment (a hovered thread, a jump from the chat). */
   hover = $state.raw<Range | null>(null);
   flash = $state.raw<Range | null>(null);
+  /** A line a jump is going to in the Snapshot view: the viewer renders at least that far. */
+  revealLine = $state.raw<{ file: string; line: number } | null>(null);
   /** Threads the reviewer unfolded (resolved ones start folded). */
   unfolded = new SvelteSet<string>();
   /** The file whose header is at the top of the page. */
   currentFile = $state<string | null>(null);
   chatText = $state('');
-  chatRef = $state.raw<(Target & { branch: string | null }) | null>(null);
+  chatRef = $state.raw<(Place & { branch: string | null }) | null>(null);
   private flashTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly prefs: Prefs) {
@@ -118,10 +121,10 @@ export class UiStore {
   }
 
   /** Opens a form (or focuses the one already there). Untouched forms in the file are replaced. */
-  openForm(file: string, slot: string, target: Target, view: string, branch: string | null): CommentForm {
+  openForm(file: string, slot: string, target: Place, view: string, branch: string | null): CommentForm {
     const key = formKey(file);
     const list = (this.forms[key] ??= []);
-    const existing = list.find((f) => f.view === view && f.slot === slot && sameTarget(f.target, target));
+    const existing = list.find((f) => f.view === view && f.slot === slot && samePlace(f.target, target));
     if (existing) return existing;
     const kept = list.filter((f) => f.text.trim());
     kept.push({ slot, view, branch, target, text: '', error: '' });
@@ -152,8 +155,4 @@ export class UiStore {
  */
 function formKey(file: string): string {
   return `f:${file}`;
-}
-
-function sameTarget(a: Target, b: Target) {
-  return a.file === b.file && a.side === b.side && a.line === b.line && (a.start_line ?? 0) === (b.start_line ?? 0);
 }

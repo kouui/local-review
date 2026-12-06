@@ -4,6 +4,7 @@
   import { t } from '../../lib/i18n/index.svelte';
   import { autofocus } from '../../lib/actions';
   import { linesLabel } from '../../lib/labels';
+  import { placeRequest, revTag } from '../../lib/location';
   import { useApp } from '../../lib/state/app.svelte';
   import type { CommentForm } from '../../lib/state/ui.svelte';
 
@@ -16,7 +17,7 @@
     busy = true;
     form.error = '';
     try {
-      await review.addComment({ ...form.target, body: form.text, branch: form.branch });
+      await review.addComment({ ...placeRequest(form.target), body: form.text, branch: form.branch });
       ui.closeForm(fileKey, form);
     } catch (e) {
       form.error = (e as Error).message;
@@ -34,16 +35,16 @@
 </script>
 
 <div class="cform" data-form data-testid="comment-form" data-ui>
-  {#if form.target.start_line}
-    <div class="hint">{t('form.lines', { lines: linesLabel(form.target.start_line, form.target.line) })}{form.target.side === 'old' ? t('loc.old') : ''}</div>
+  {#if form.target.kind === 'file'}
+    <div class="hint" data-testid="form-where">{t('form.file')}{#if revTag(form.target.rev) && form.target.side !== 'old'} <span data-content>{revTag(form.target.rev)}</span>{/if}</div>
+  {:else if form.target.start_line}
+    <div class="hint" data-testid="form-where">{t('form.lines', { lines: linesLabel(form.target.start_line, form.target.line) })}{form.target.side === 'old' ? t('loc.old') : ''}</div>
   {/if}
   <textarea bind:value={form.text} placeholder={t('form.placeholder')} use:autofocus></textarea>
   <div class="btns"><span class="hint">{t('form.hint')}</span>
     {#if form.error}<span class="err" data-content>{form.error}</span>{/if}
     <button onclick={() => ui.closeForm(fileKey, form)}>{t('cancel')}</button>
-    {#if form.target.file}
-      <button onclick={toChat} title={t('form.askInChatTitle')}>{t('form.askInChat')}</button>
-    {/if}
+    <button onclick={toChat} title={t('form.askInChatTitle')}>{t('form.askInChat')}</button>
     <button class="primary" onclick={save} disabled={busy}>{t('form.add')}</button>
   </div>
 </div>

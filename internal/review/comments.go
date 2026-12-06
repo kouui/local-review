@@ -3,6 +3,7 @@ package review
 import (
 	"errors"
 	"fmt"
+	"unicode/utf8"
 
 	"github.com/kouui/local-review/internal/anchor"
 	"github.com/kouui/local-review/internal/textutil"
@@ -10,9 +11,53 @@ import (
 
 func strp(s string) *string { return &s }
 
-// anchorAt is the location of a line (or start_line..line range) of a file, as comments and
-// chat references store it, read from data's file, side, line, start_line and old_rev.
-func (r *Repo) anchorAt(data Data, branch string) (Location, error) {
+// fileContent is a file's content where a location's target looks: at a commit (rev, a full
+// sha), or with rev Worktree the live content of branch: the working tree when that branch is
+// checked out (so uncommitted edits count), otherwise the branch's committed content. It is nil
+// when the file doesn't exist there.
+func (r *Repo) fileContent(branch, rev, path string) *anchor.Content {
+	var text string
+	var ok bool
+	switch {
+	case rev != Worktree:
+		text, ok = r.Git.RevFileText(rev, path)
+	case branch == "" || branch == r.Git.Branch():
+		data, err := r.WS.ReadFile(path)
+		text, ok = textutil.DecodeUTF8(data), err == nil
+	default:
+		text, ok = r.Git.RevFileText(branch, path)
+	}
+	if !ok {
+		return nil
+	}
+	return anchor.NewContent(text)
+}
+
+// fileExists reports whether a file is there, without reading it (it may be big or binary).
+func (r *Repo) fileExists(branch, rev, path string) bool {
+	switch {
+	case rev != Worktree:
+		_, _, ok, err := r.Git.RevFile(rev, path, 0)
+		return ok && err == nil
+	case branch == "" || branch == r.Git.Branch():
+		_, _, err := r.WS.ReadFileLimit(path, 0)
+		return err == nil
+	default:
+		_, _, ok, err := r.Git.RevFile(branch, path, 0)
+		return ok && err == nil
+	}
+}
+
+// locationFrom reads where a new comment or chat reference goes from a request. It takes
+// version 2's {target: {path, rev, side}, selector: {type, ...}} (see locationV2) and version
+// 1's {file, side, line[, start_line, old_rev]}: a line or range on one side of a diff.
+func (r *Repo) locationFrom(data Data, branch string) (Location, error) {
+	if _, ok := data["target"]; ok {
+		return r.locationV2(data, branch)
+	}
+	if _, ok := data["selector"]; ok {
+		return r.locationV2(data, branch)
+	}
 	path, ok := data["file"].(string)
 	if !ok {
 		return Location{}, errors.New("file must be a string")
@@ -28,12 +73,9 @@ func (r *Repo) anchorAt(data Data, branch string) (Location, error) {
 		}
 	}
 	side, _ := data["side"].(string)
-	var lines []string
-	var found bool
-	var oldRev *string
+	t := &Target{Path: path, Rev: Worktree, Side: &side}
 	switch side {
 	case "new":
-		lines, found = r.BranchFileLines(branch, path)
 	case "old":
 		rev, err := data.Str("old_rev")
 		if err != nil {
@@ -42,19 +84,145 @@ func (r *Repo) anchorAt(data Data, branch string) (Location, error) {
 		if rev == "" {
 			return Location{}, errors.New("old_rev required for old-side comments")
 		}
-		oldRev = &rev
-		lines, found = r.Git.RevFileLines(rev, path)
+		if t.Rev = r.Git.Rev(rev); t.Rev == "" {
+			return Location{}, fmt.Errorf("%s:%d does not exist", path, line)
+		}
 	default:
 		return Location{}, errors.New("side must be 'new' or 'old'")
 	}
-	a, err := anchor.At(lines, found, path, start, line)
+	sel, err := r.linesSelector(t, branch, start, line)
 	if err != nil {
 		return Location{}, err
 	}
-	return Location{File: &path, Side: &side, Anchor: a, OldRev: oldRev}, nil
+	return Location{Target: t, Selector: sel}, nil
 }
 
-// AddComment saves a draft comment, on a line or range when data has a file.
+func (r *Repo) linesSelector(t *Target, branch string, start, line int) (*anchor.Selector, error) {
+	c := r.fileContent(branch, t.Rev, t.Path)
+	var lines []string
+	if c != nil {
+		lines = c.Lines
+	}
+	return anchor.Lines(lines, c != nil, t.Path, start, line)
+}
+
+// locationV2 reads a version 2 location:
+//
+//	target:   {path, rev: "worktree" (the default) or any revision, side: "new" | "old" | null}
+//	selector: {type: "lines", line, start_line?}
+//	          {type: "file"}
+//	          {type: "text-quote", exact, position?}  (the occurrence nearest position, a
+//	                                                  character offset; the first without it)
+//
+// A revision is stored as the full sha of its commit. The selector is completed from the file:
+// a line's text and context, a quote's prefix and suffix.
+func (r *Repo) locationV2(data Data, branch string) (Location, error) {
+	td, err := data.Obj("target")
+	if err != nil {
+		return Location{}, err
+	}
+	sd, err := data.Obj("selector")
+	if err != nil {
+		return Location{}, err
+	}
+	if td == nil || sd == nil {
+		return Location{}, errors.New("target and selector are both required")
+	}
+	path, ok := td["path"].(string)
+	if !ok {
+		return Location{}, errors.New("target.path must be a string")
+	}
+	if err := cleanPath(path); err != nil {
+		return Location{}, err
+	}
+	t := &Target{Path: path, Rev: Worktree}
+	rev, err := td.Str("rev")
+	if err != nil {
+		return Location{}, errors.New("target.rev must be a string")
+	}
+	if rev != "" && rev != Worktree {
+		if t.Rev = r.Git.Rev(rev); t.Rev == "" {
+			return Location{}, fmt.Errorf("unknown revision: %s", rev)
+		}
+	}
+	switch side := td["side"].(type) {
+	case nil:
+	case string:
+		if side != "new" && side != "old" {
+			return Location{}, errors.New("target.side must be 'new', 'old' or null")
+		}
+		t.Side = &side
+	default:
+		return Location{}, errors.New("target.side must be 'new', 'old' or null")
+	}
+	if t.Side != nil && *t.Side == "old" && t.Rev == Worktree {
+		return Location{}, errors.New("an old-side target needs a revision")
+	}
+	typ, _ := sd["type"].(string)
+	var sel *anchor.Selector
+	switch typ {
+	case anchor.TypeLines:
+		line, err := PyInt(sd["line"])
+		if err != nil {
+			return Location{}, err
+		}
+		start := line
+		if Truthy(sd["start_line"]) {
+			if start, err = PyInt(sd["start_line"]); err != nil {
+				return Location{}, err
+			}
+		}
+		if sel, err = r.linesSelector(t, branch, start, line); err != nil {
+			return Location{}, err
+		}
+	case anchor.TypeFile:
+		if !r.fileExists(branch, t.Rev, path) {
+			return Location{}, fmt.Errorf("no such file: %s", path)
+		}
+		sel = anchor.File()
+	case anchor.TypeTextQuote:
+		exact, ok := sd["exact"].(string)
+		if !ok {
+			return Location{}, errors.New("selector.exact must be a string")
+		}
+		position := -1
+		if v, ok := sd["position"]; ok && v != nil {
+			if position, err = PyInt(v); err != nil {
+				return Location{}, err
+			}
+		}
+		c := r.fileContent(branch, t.Rev, path)
+		if c == nil {
+			return Location{}, fmt.Errorf("no such file: %s", path)
+		}
+		// A quote made from an existing one (a chat reference turned into a comment) brings the
+		// context around it: find the occurrence it identifies first, as the file may have moved
+		// since its position was recorded.
+		prefix, err1 := sd.Str("prefix")
+		suffix, err2 := sd.Str("suffix")
+		if err1 != nil || err2 != nil {
+			return Location{}, errors.New("selector.prefix and selector.suffix must be strings")
+		}
+		if exact != "" && (prefix != "" || suffix != "") {
+			if from, _, ok := anchor.FindQuote(c.Text, &anchor.Quote{Exact: exact, Prefix: prefix, Suffix: suffix, Position: position}); ok {
+				position = utf8.RuneCountInString(c.Text[:from])
+			}
+		}
+		q, err := anchor.QuoteAt(c.Text, exact, position)
+		if err != nil {
+			return Location{}, err
+		}
+		sel = &anchor.Selector{Type: anchor.TypeTextQuote, Quote: q}
+	case anchor.TypeHTMLElement:
+		return Location{}, errors.New("html-element comments are not supported yet: they come with the HTML preview")
+	default:
+		return Location{}, fmt.Errorf("unknown selector type: %s", textutil.Repr(typ))
+	}
+	return Location{Target: t, Selector: sel}, nil
+}
+
+// AddComment saves a draft comment: about a part of a file when data has a location (see
+// locationFrom), otherwise a general one.
 func (r *Repo) AddComment(data Data) (*Comment, error) {
 	body, err := data.Str("body")
 	if err != nil {
@@ -70,8 +238,12 @@ func (r *Repo) AddComment(data Data) (*Comment, error) {
 	}
 	c := &Comment{Status: "draft", CreatedAt: Now(), Author: Reviewer, Body: body, Replies: []Reply{},
 		Head: r.Git.Head(), Branch: optString(branch)}
-	if Truthy(data["file"]) {
-		if c.Location, err = r.anchorAt(data, branch); err != nil {
+	// Either field asks for a location: a selector without a target is an error (locationV2 says
+	// both are needed), not a general comment that silently drops the requested place.
+	_, hasTarget := data["target"]
+	_, hasSelector := data["selector"]
+	if hasTarget || hasSelector || Truthy(data["file"]) {
+		if c.Location, err = r.locationFrom(data, branch); err != nil {
 			return nil, err
 		}
 	}
@@ -219,44 +391,91 @@ func (f *Ref) location() *Location        { return &f.Location }
 func (f *Ref) branchName() string         { return f.Branch.Get() }
 func (f *Ref) annotate(a *Annotation)     { f.Annotation = a }
 
-// span is how many lines a location covers.
-func span(l *Location) int { return l.Anchor.Lines() }
+// fixed reports whether a location's content can't change: a commit's (or the old side of a
+// diff's) file is what it was when the comment was made.
+func (l *Location) fixed() bool { return l.Pinned() || l.OldSide() }
 
-// annotate works out where each anchored line is now (current_line, current_start) and
-// whether it is gone (outdated). A range follows its last line.
-func (r *Repo) annotate(items []anchored) {
-	type key struct{ branch, file string }
-	type entry struct {
-		lines []string
-		ok    bool
+// position is where a location is in content: the first and last line it covers (0 for a
+// whole file) and whether it is there. Lines and files at a fixed revision are where they were
+// made without reading anything.
+func position(l *Location, c func() *anchor.Content) (start, end int, ok bool) {
+	if l.fixed() {
+		switch l.Selector.Type {
+		case anchor.TypeLines:
+			if a := l.Selector.Anchor; a != nil {
+				return max(1, a.Line-a.Lines()+1), a.Line, true
+			}
+		case anchor.TypeFile:
+			return 0, 0, true
+		}
 	}
-	cache := map[key]entry{}
+	return anchor.Place(l.Selector, c())
+}
+
+func annotation(start, end int, ok bool) *Annotation {
+	ann := &Annotation{Outdated: !ok}
+	if ok && end != 0 {
+		ann.CurrentLine, ann.CurrentStart = &end, &start
+	}
+	return ann
+}
+
+// contentCache reads each (branch, rev, path) once, and asks whether a file exists without
+// reading it when that is all a location needs.
+type contentCache struct {
+	r      *Repo
+	files  map[[3]string]*anchor.Content
+	exists map[[3]string]bool
+}
+
+func cacheKey(branch, rev, path string) [3]string {
+	if rev != Worktree {
+		branch = ""
+	}
+	return [3]string{branch, rev, path}
+}
+
+func (cc *contentCache) get(branch, rev, path string) *anchor.Content {
+	k := cacheKey(branch, rev, path)
+	c, seen := cc.files[k]
+	if !seen {
+		c = cc.r.fileContent(k[0], rev, path)
+		cc.files[k] = c
+	}
+	return c
+}
+
+func (cc *contentCache) has(branch, rev, path string) bool {
+	k := cacheKey(branch, rev, path)
+	if c, seen := cc.files[k]; seen {
+		return c != nil
+	}
+	ok, seen := cc.exists[k]
+	if !seen {
+		ok = cc.r.fileExists(k[0], rev, path)
+		cc.exists[k] = ok
+	}
+	return ok
+}
+
+// annotate works out where each location is now in its own target (current_line, current_start)
+// and whether it is gone (outdated): a range follows its last line, a quote its text; a file is
+// there while the file exists. Locations on a fixed revision stay where they were made.
+func (r *Repo) annotate(items []anchored) {
+	cache := &contentCache{r: r, files: map[[3]string]*anchor.Content{}, exists: map[[3]string]bool{}}
 	for _, it := range items {
-		ann := &Annotation{}
-		it.annotate(ann)
 		loc := it.location()
-		if loc.File == nil || *loc.File == "" || loc.Anchor == nil {
+		if loc.Type() == "" {
+			it.annotate(&Annotation{})
 			continue
 		}
-		line := 0
-		if loc.Side != nil && *loc.Side == "old" {
-			line = loc.Anchor.Line
-		} else {
-			k := key{it.branchName(), *loc.File}
-			e, seen := cache[k]
-			if !seen {
-				e.lines, e.ok = r.BranchFileLines(k.branch, k.file)
-				cache[k] = e
-			}
-			if e.ok {
-				line = anchor.Locate(e.lines, loc.Anchor)
-			}
-			ann.Outdated = line == 0
+		t := loc.Target
+		if loc.Type() == anchor.TypeFile && !loc.fixed() {
+			// A whole-file comment is there while the file is: don't load a file that may be big.
+			it.annotate(annotation(0, 0, cache.has(it.branchName(), t.Rev, t.Path)))
+			continue
 		}
-		if line != 0 {
-			start := max(1, line-span(loc)+1)
-			ann.CurrentLine, ann.CurrentStart = &line, &start
-		}
+		it.annotate(annotation(position(loc, func() *anchor.Content { return cache.get(it.branchName(), t.Rev, t.Path) })))
 	}
 }
 

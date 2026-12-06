@@ -4,6 +4,7 @@
   import { mdInline } from '../../lib/markdown';
   import { useApp } from '../../lib/state/app.svelte';
   import { jumpToRef } from '../../lib/state/jump';
+  import { locText, pathOf, requestAt } from '../../lib/location';
   import type { ChatMessage } from '../../lib/types';
   import Markdown from '../common/Markdown.svelte';
   import Loc from '../common/Loc.svelte';
@@ -18,11 +19,8 @@
   async function toComment() {
     if (!r) return;
     try {
-      await review.addComment({
-        file: r.file, side: r.side, line: r.current_line, old_rev: r.old_rev, body: m.body, branch: r.branch || null,
-        ...(r.current_start && r.current_line && r.current_start < r.current_line ? { start_line: r.current_start } : {}),
-      });
-      ui.showBanner('banner.madeComment', { loc: `${r.file}:${r.current_line}` });
+      await review.addComment({ ...requestAt(r), body: m.body, branch: r.branch || null });
+      ui.showBanner('banner.madeComment', { loc: locText(r, t('loc.file').trim()) });
     } catch (e) {
       ui.showBanner('banner.error', { error: (e as Error).message });
     }
@@ -34,9 +32,9 @@
   <div class="bubble">
     {#if r}
       <button class="ref-chip" class:outdated={r.outdated} onclick={() => jumpToRef(app, r)}
-              title={r.outdated ? t('chat.refChanged') : t('chat.refShow')}>@<span><Loc loc={r} branch={r.branch && r.branch !== diff.reviewBranch ? r.branch : null} /></span></button>
+              title={r.outdated ? t('chat.refChanged') : r.target?.side ? t('chat.refShow') : t('chat.refShowSnapshot')}>@<span><Loc loc={r} branch={r.branch && r.branch !== diff.reviewBranch ? r.branch : null} /></span></button>
     {/if}
-    <Markdown text={m.body} lang={r ? langFor(r.file) : null} />
+    <Markdown text={m.body} lang={r ? langFor(pathOf(r)) : null} />
   </div>
   {#if mine && r && !r.outdated}
     <div class="acts"><button class="link" onclick={toComment} title={t('chat.toCommentTitle')} data-act="chat-to-comment">{t('chat.toComment')}</button></div>

@@ -1,5 +1,6 @@
-// Package anchor ties a comment to a line (or range of lines) by its text and surrounding
-// context, so it can follow the code when the file is edited.
+// Package anchor ties a comment to a place in a file, so it can follow the file when it is
+// edited. A Selector says what the place is: a line or range of lines (an Anchor, found again by
+// its text and surrounding context), a quoted piece of text (a Quote), or the whole file.
 package anchor
 
 import (

@@ -1,0 +1,47 @@
+1 unanswered chat message(s): run `local-review chat` to read them.
+
+# 4 review comment(s) in <root>
+
+Reply with: local-review reply <id> [--addressed] -m "..."
+
+## ce8aa69 · open · (general review comment)
+
+**reviewer:** Looks close.
+
+## c578a4f · open · Foo.kt (OUTDATED: originally line 6; that code has since changed)
+
+```
+  3 | }
+  4 | 
+  5 | fun b() {
+> 6 |     return 42 // magic
+  7 | }
+```
+
+**reviewer:** Name this constant — é
+
+**reviewer:** and a kdoc
+
+## caa4ed7 · open · Foo.kt:7-9
+
+```
+  4 |     return 1
+  5 | }
+  6 | 
+> 7 | fun b() {
+> 8 |     return ANSWER
+> 9 | }
+```
+
+**reviewer:** Inline b()
+
+## ced9881 · resolved · Gone.txt:1 (deleted/old line, at a25f5acc)
+
+```
+> 1 | old stuff
+```
+
+**reviewer:** Why delete this?
+
+**agent:** It was unused.
+

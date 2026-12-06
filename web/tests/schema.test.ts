@@ -1,0 +1,52 @@
+// The JSON Schema of `local-review list --json` (docs/schema/comments-v2.schema.json) accepts each
+// kind of comment and refuses version 1 shapes. e2e/18-snapshot-comments.spec.ts checks the real
+// output against it.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import Ajv2020 from 'ajv/dist/2020.js';
+import { describe, expect, it } from 'vitest';
+
+const schema = JSON.parse(readFileSync(resolve(__dirname, '../../docs/schema/comments-v2.schema.json'), 'utf8'));
+const validate = new Ajv2020({ allErrors: true, strict: true }).compile(schema);
+const sha = 'a25f5accc43d15aacd19738341b66d2f85d747ed';
+
+const base = {
+  id: 'c578a4f', status: 'open', review_id: 'rb70b9c', created_at: '2026-12-06T06:39:37+00:00', author: 'reviewer',
+  body: 'Name this constant', replies: [{ author: 'agent', body: 'Done', at: '2026-12-06T06:40:00+00:00' }],
+  head: sha, branch: null, submitted_at: '2026-12-06T06:39:37+00:00',
+};
+const lines = { type: 'lines', line: 6, line_text: '    return 42', before: ['}', '', 'fun b() {'], after: ['}'] };
+const ok = [
+  { ...base, target: null, selector: null, current_line: null, current_start: null, outdated: false },
+  { ...base, target: { path: 'Foo.kt', rev: 'worktree', side: 'new' }, selector: lines, current_line: 8, current_start: 8, outdated: false },
+  { ...base, target: { path: 'Foo.kt', rev: 'worktree', side: null },
+    selector: { ...lines, span: 2, range_text: ['fun b() {', '    return 42'] }, current_line: null, current_start: null, outdated: true },
+  { ...base, target: { path: 'Gone.txt', rev: sha, side: 'old' }, selector: lines, current_line: 6, current_start: 6, outdated: false },
+  { ...base, target: { path: 'logo.png', rev: 'worktree', side: null }, selector: { type: 'file' }, current_line: null, current_start: null, outdated: false },
+  { ...base, target: { path: 'a.md', rev: sha, side: null }, selector: { type: 'text-quote', exact: 'a\nb', prefix: 'x', suffix: '', position: 3 },
+    current_line: 2, current_start: 1, outdated: false },
+];
+
+describe('comments-v2 schema', () => {
+  it('accepts every kind of comment', () => {
+    const valid = validate(ok);
+    expect(validate.errors ?? []).toEqual([]);
+    expect(valid).toBe(true);
+  });
+
+  it('refuses version 1 comments and broken ones', () => {
+    const bad: unknown[] = [
+      { ...base, file: 'Foo.kt', side: 'new', anchor: lines, old_rev: null, current_line: 6, current_start: 6, outdated: false },
+      { ...ok[1], target: { path: 'Foo.kt', rev: 'main', side: 'new' } }, // a rev is "worktree" or a full sha
+      { ...ok[1], selector: null }, // a target needs a selector
+      { ...ok[1], selector: { ...lines, span: 2 } }, // span without range_text
+      { ...ok[4], selector: { type: 'file', line: 1 } },
+      { ...ok[5], selector: { type: 'text-quote', exact: '' , prefix: '', suffix: '', position: 0 } },
+      { ...ok[5], selector: { type: 'text-quote', exact: 'a', prefix: '', suffix: '', position: 0, line: 1 } },
+      { ...ok[1], selector: { type: 'html-element', css: 'p' } },
+      { ...ok[0], current_line: 3 },
+      { ...ok[1], status: 'done' },
+    ];
+    for (const c of bad) expect(validate([c]), JSON.stringify(c)).toBe(false);
+  });
+});

@@ -1,0 +1,28 @@
+# Chat in <root> (1 unanswered)
+
+Answer with: local-review chat -m "..." [--suggest "a follow-up the reviewer can click"]...
+
+## reviewer · ma3aee5 · 06:39
+
+General question
+
+## reviewer · mb0186d · 06:39 about Foo.kt (OUTDATED: originally lines 5-6; that code has since changed)
+
+```
+> 5 | fun b() {
+> 6 |     return 42 // magic
+  7 | }
+```
+
+Why 42?
+
+## agent · mb9cd22 · 06:39
+
+It's the answer.
+
+Suggested follow-ups: Rename it
+
+## reviewer · md269cf · 06:39 · UNANSWERED
+
+Rename it
+

@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/kouui/local-review/docs/schema/comments-v2.schema.json",
+  "title": "local-review comments, state format 2",
+  "description": "The output of `local-review list --json`: the review comments, each with the file and revision it is about (target), the part of that file (selector), and where that part is now (current_line, current_start, outdated). The comments in state.json have the same shape without the last three.",
+  "type": "array",
+  "items": { "$ref": "#/$defs/comment" },
+  "$defs": {
+    "comment": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "status": { "enum": ["draft", "open", "replied", "addressed", "resolved"] },
+        "review_id": { "type": ["string", "null"] },
+        "created_at": { "type": "string" },
+        "author": { "type": "string" },
+        "body": { "type": "string" },
+        "replies": { "type": "array", "items": { "$ref": "#/$defs/reply" } },
+        "target": { "oneOf": [{ "$ref": "#/$defs/target" }, { "type": "null" }] },
+        "selector": { "oneOf": [{ "$ref": "#/$defs/selector" }, { "type": "null" }] },
+        "head": { "type": "string" },
+        "branch": { "type": ["string", "null"], "description": "The stack branch the comment belongs to; absent or null for none." },
+        "submitted_at": { "type": "string" },
+        "archived_at": { "type": "string" },
+        "current_line": { "type": ["integer", "null"], "minimum": 1, "description": "The last line the selector covers now; null for a whole file, a general comment, or when outdated." },
+        "current_start": { "type": ["integer", "null"], "minimum": 1, "description": "The first line it covers now." },
+        "outdated": { "type": "boolean", "description": "The selector is no longer found in the file (the line or quote changed, or the file is gone)." }
+      },
+      "required": ["id", "status", "review_id", "created_at", "author", "body", "replies", "target", "selector", "head",
+                   "current_line", "current_start", "outdated"],
+      "additionalProperties": false,
+      "if": { "type": "object", "properties": { "target": { "type": "null" } } },
+      "then": { "type": "object", "properties": { "selector": { "type": "null" }, "current_line": { "type": "null" }, "outdated": { "const": false } } },
+      "else": { "type": "object", "properties": { "selector": { "$ref": "#/$defs/selector" } } }
+    },
+    "reply": {
+      "type": "object",
+      "properties": { "author": { "type": "string" }, "body": { "type": "string" }, "at": { "type": "string" } },
+      "required": ["author", "body", "at"],
+      "additionalProperties": false
+    },
+    "target": {
+      "type": "object",
+      "description": "The file a comment is about.",
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "description": "Slash-separated, relative to the worktree root." },
+        "rev": {
+          "type": "string",
+          "pattern": "^(worktree|[0-9a-f]{40}|[0-9a-f]{64})$",
+          "description": "\"worktree\": the live file (for a comment on another stack branch, that branch's tip). Otherwise the full sha of the commit the comment was made on; that file never changes."
+        },
+        "side": { "enum": ["new", "old", null], "description": "The diff side the comment was made on; null when it was made outside a diff (Snapshot)." }
+      },
+      "required": ["path", "rev", "side"],
+      "additionalProperties": false
+    },
+    "selector": {
+      "oneOf": [
+        { "$ref": "#/$defs/lines" },
+        { "$ref": "#/$defs/textQuote" },
+        { "$ref": "#/$defs/htmlElement" },
+        { "$ref": "#/$defs/file" }
+      ]
+    },
+    "lines": {
+      "type": "object",
+      "description": "A line, or a range ending on it, found again by its text and context.",
+      "properties": {
+        "type": { "const": "lines" },
+        "line": { "type": "integer", "minimum": 1, "description": "The (last) line when the comment was made." },
+        "line_text": { "type": "string" },
+        "before": { "type": "array", "items": { "type": "string" }, "maxItems": 3 },
+        "after": { "type": "array", "items": { "type": "string" }, "maxItems": 3 },
+        "span": { "type": "integer", "minimum": 2, "description": "How many lines a range covers; absent for one line." },
+        "range_text": { "type": "array", "items": { "type": "string" }, "minItems": 2 }
+      },
+      "required": ["type", "line", "line_text", "before", "after"],
+      "dependentRequired": { "span": ["range_text"], "range_text": ["span"] },
+      "additionalProperties": false
+    },
+    "quote": {
+      "type": "object",
+      "properties": {
+        "exact": { "type": "string", "minLength": 1 },
+        "prefix": { "type": "string" },
+        "suffix": { "type": "string" },
+        "position": { "type": "integer", "minimum": 0, "description": "Character offset (Unicode code points) of the quote's start when it was made." }
+      },
+      "required": ["exact", "prefix", "suffix", "position"]
+    },
+    "textQuote": {
+      "type": "object",
+      "description": "A piece of text, possibly over several lines, found again by the text itself.",
+      "allOf": [{ "$ref": "#/$defs/quote" }],
+      "properties": {
+        "type": { "const": "text-quote" },
+        "exact": true, "prefix": true, "suffix": true, "position": true
+      },
+      "required": ["type"],
+      "unevaluatedProperties": false
+    },
+    "htmlElement": {
+      "type": "object",
+      "description": "Reserved for the HTML preview: an element of the rendered page. Not made yet.",
+      "properties": {
+        "type": { "const": "html-element" },
+        "css": { "type": "string" },
+        "tag": { "type": "string" },
+        "text": { "type": "string" },
+        "fallback": { "$ref": "#/$defs/quote" }
+      },
+      "required": ["type", "css", "tag", "text"],
+      "additionalProperties": false
+    },
+    "file": {
+      "type": "object",
+      "description": "The whole file.",
+      "properties": { "type": { "const": "file" } },
+      "required": ["type"],
+      "additionalProperties": false
+    }
+  }
+}

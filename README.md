@@ -15,7 +15,7 @@ git clone git@github.com:kouui/local-review.git ~/tools/local-review
 cd ~/tools/local-review && go build -o ~/.local/bin/local-review ./cmd/local-review   # anywhere on PATH
 ```
 
-(or `go install github.com/kouui/local-review/cmd/local-review@latest`). The Python version, `local_review.py`, still works the same way (`ln -s ~/tools/local-review/local_review.py ~/.local/bin/local-review`) and shares the same state files; it will be removed once the Go version has replaced it.
+(or `go install github.com/kouui/local-review/cmd/local-review@latest`). The Python version, `local_review.py`, is still in the repository until it is removed, but it no longer reads the review state this version writes (see [Storage](#storage)): don't use both on one worktree.
 
 ## Use
 
@@ -42,6 +42,8 @@ The header switches between two displays:
 
 - **Diff** (the default): review the changes, with comments, in one of the views below.
 - **Snapshot**: browse the files of the working tree (as it is now, untracked files included) or of any commit, branch or tag, read-only, with syntax highlighting. Pick a recent branch, tag or commit from the **Revision** box, or type any revision. Binary files and files over 2 MB are listed but not shown.
+
+Comment in the Snapshot view as in the diff: hover a line and click **+**, drag across lines or shift-click for a range, and choose **Add review comment** or **Ask in chat**. **Comment on file** (above the file) comments on the whole file, which works for any file, binary or not. So you can comment on files the diff doesn't show. A comment on the working tree shows in both displays: in the Snapshot view on its line, and in the diff on the new side (or under **Comments not shown in this diff** when that file isn't in the view). A comment on a commit's file stays on that commit (see [Anchoring](#anchoring)).
 
 ![Snapshot: the working tree's files in a tree on the left, one file shown read-only on the right](docs/snapshot.png)
 
@@ -99,6 +101,8 @@ git config --add local-review.code 'app/src/main/res/raw/rules.js'
 
 Statuses: `draft` → `open` → `replied` (agent answered) / `addressed` (agent changed code) → `resolved`.
 
+`local-review list` names where each comment is: `path:12-15` (lines, where they are now), `path (file)` (the whole file), `path "quote…"` (a text quote), followed by `@<commit>` for a comment on a commit's file. `list --json` gives each comment's `target` and `selector` as well; its format is described by the JSON Schema [`docs/schema/comments-v2.schema.json`](docs/schema/comments-v2.schema.json).
+
 ### Chat
 **Chat** (header, or `c`) opens a panel on the right for talking to the agent about the changes. It replaces general (file-less) review comments: messages go to the agent as soon as you send them, with no draft or Submit step, and nothing needs resolving. ↩ sends, ⇧↩ adds a line.
 
@@ -128,10 +132,17 @@ The interface is in Chinese by default; the **中文 / English** switch in the h
 Keyboard: `r` refreshes, `[` and `]` step through commits, `f` shows or hides the file list, `s` toggles side by side, `c` opens the chat; Ctrl/⌘+Enter sends a comment or reply, Escape cancels it.
 
 ### Anchoring
-Each comment stores its line's text plus 3 lines of context either side. When the file changes, the comment follows its line to the new position. If the line itself changed, the comment is marked **outdated** and shows its original context.
+Each comment has a **target**, the file and revision it's on (`worktree`, or a commit for a comment on a commit's file or a diff's old side), and a **selector**, what part of the file:
+
+- **Lines** (`lines`): stores its lines' text plus 3 lines of context either side. When the file changes, the comment follows its lines to the new position. If the lines themselves changed, the comment is marked **outdated** and shows its original context.
+- **Whole file** (`file`): never outdated while the file exists; outdated once it's deleted.
+- **Text quote** (`text-quote`): an exact piece of text, which may span lines, with the text just before and after it. It's found again by exact match; when the text appears several times, the surrounding text and then the nearest to its old position decide. If the text is gone, the comment is outdated and shows the quote. The UI shows these comments but doesn't create them yet (they can be made through the API).
+- **HTML element** (`html-element`): reserved for the HTML preview; refused for now.
+
+A commit's files never change, so comments on a commit never move or go outdated; `list` marks them `@<commit>`. Each display places comments against the exact content it shows (the server's `/api/anchors` for the Snapshot view), so a comment is never drawn on lines it wasn't made on.
 
 ## Storage
-- `<git-dir>/local-review/state.json`: comments, reviews and the chat; per worktree, never committed.
+- `<git-dir>/local-review/state.json`: comments, reviews and the chat; per worktree, never committed. This is format 2 (comments with a target and a selector). A format 1 file, from earlier versions or the Python version, is read as it is and converted on the first change, after it is copied to `state.v1.bak.json` (an existing copy is never overwritten); `archive.json` likewise, to `archive.v1.bak.json`. A state file in a newer format is refused, with a message to update local-review.
 - `<git-dir>/local-review/watch.heartbeat`: touched every second by a running `watch`.
 - `refs/local-review/<review-id>`: the working-tree snapshot for each submitted review, used by "Since last review". Snapshots are built from a throwaway index, so your real index and stash are never touched.
 
@@ -165,11 +176,11 @@ Uses highlight.js 11.12.0 (BSD-3-Clause; its license is served at `/assets/highl
 go vet ./... && go test ./...   # the Go version
 npm --prefix web ci             # once: the UI's dependencies
 npm --prefix web run check      # the UI's types (svelte-check)
-npm --prefix web test           # the UI's logic: highlighting, markdown, diff rows, i18n (vitest)
+npm --prefix web test           # the UI's logic: highlighting, markdown, diff rows, i18n, and list --json
+                                #   against its JSON Schema (vitest)
 npm --prefix web run e2e        # end to end in Chromium against the real binary (Playwright;
                                 #   first: npx --prefix web playwright install chromium)
-python3 test_local_review.py    # the Python version
-scripts/parity.sh               # the Go and Python versions answer the same requests identically
+python3 test_local_review.py    # the Python version (until it is removed)
 scripts/smoke.sh                # the built binary, run from outside the repo with no Node, serves the UI on :7400
 ```
 

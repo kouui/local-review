@@ -149,16 +149,18 @@ func (r *Repo) run1(args ...string) (string, error) {
 }
 
 // ResolveView returns the old revision, new tree and a description for a diff mode,
-// snapshotting the working tree where the view includes it.
-func (r *Repo) ResolveView(mode, base, branch string, stack *Stack, rev string) (oldRev, newTree, label string, err error) {
+// snapshotting the working tree where the view includes it. newRev is what the new side shows as
+// a comment target names it: the commit the tree was read from (one commit; a stack branch that
+// isn't checked out), resolved once so it always matches the tree, or "worktree".
+func (r *Repo) ResolveView(mode, base, branch string, stack *Stack, rev string) (oldRev, newTree, newRev, label string, err error) {
 	switch mode {
 	case "commit":
 		if rev == "" {
-			return "", "", "", errors.New("commit view needs a commit")
+			return "", "", "", "", errors.New("commit view needs a commit")
 		}
 		name, sha, err := r.resolveRef(rev)
 		if err != nil {
-			return "", "", "", err
+			return "", "", "", "", err
 		}
 		old := r.Git.Object(sha + "^")
 		if old == "" {
@@ -166,99 +168,101 @@ func (r *Repo) ResolveView(mode, base, branch string, stack *Stack, rev string) 
 		}
 		subject, err := r.run1("log", "-1", "--format=%s", sha, "--")
 		if err != nil {
-			return "", "", "", err
+			return "", "", "", "", err
 		}
 		tree, err := r.run1("rev-parse", sha+"^{tree}")
 		if err != nil {
-			return "", "", "", err
+			return "", "", "", "", err
 		}
-		return old, tree, fmt.Sprintf("%s %s (committed)", textutil.Prefix(name, 8), subject), nil
+		return old, tree, sha, fmt.Sprintf("%s %s (committed)", textutil.Prefix(name, 8), subject), nil
 	case "compare":
 		// Any commit against the working tree as it is now, untracked files included.
 		if rev == "" {
-			return "", "", "", errors.New("compare view needs a commit")
+			return "", "", "", "", errors.New("compare view needs a commit")
 		}
 		name, sha, err := r.resolveRef(rev)
 		if err != nil {
-			return "", "", "", err
+			return "", "", "", "", err
 		}
 		subject, err := r.run1("log", "-1", "--format=%s", sha, "--")
 		if err != nil {
-			return "", "", "", err
+			return "", "", "", "", err
 		}
 		tree, err := r.Git.SnapshotTree()
 		if err != nil {
-			return "", "", "", err
+			return "", "", "", "", err
 		}
-		return sha, tree, fmt.Sprintf("%s %s → working tree", textutil.Prefix(name, 8), subject), nil
+		return sha, tree, Worktree, fmt.Sprintf("%s %s → working tree", textutil.Prefix(name, 8), subject), nil
 	case "stack":
 		phase, err := stackPhase(stack, branch)
 		if err != nil {
-			return "", "", "", err
+			return "", "", "", "", err
 		}
 		_, tip, err := r.resolveRef(branch)
 		if err != nil {
-			return "", "", "", err
+			return "", "", "", "", err
 		}
 		_, parent, err := r.resolveRef(phase.Parent)
 		if err != nil {
-			return "", "", "", err
+			return "", "", "", "", err
 		}
 		old, err := r.run1("merge-base", parent, tip)
 		if err != nil {
-			return "", "", "", err
+			return "", "", "", "", err
 		}
-		var tree, where string
+		tree, newRev, where := "", Worktree, "working tree"
 		if branch == r.Git.Branch() {
 			tree, err = r.Git.SnapshotTree()
-			where = "working tree"
 		} else {
 			tree, err = r.run1("rev-parse", tip+"^{tree}")
-			where = "committed"
+			newRev, where = tip, "committed"
 		}
 		if err != nil {
-			return "", "", "", err
+			return "", "", "", "", err
 		}
-		return old, tree, fmt.Sprintf("%s → %s (%s)", phase.Parent, branch, where), nil
+		return old, tree, newRev, fmt.Sprintf("%s → %s (%s)", phase.Parent, branch, where), nil
 	}
 	tree, err := r.Git.SnapshotTree()
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	switch mode {
 	case "branch":
 		baseSHA := r.Git.Rev(base)
 		if baseSHA == "" {
-			return "", "", "", fmt.Errorf("unknown base ref: %s", base)
+			return "", "", "", "", fmt.Errorf("unknown base ref: %s", base)
 		}
 		old, err := r.run1("merge-base", baseSHA, "HEAD")
 		if err != nil {
-			return "", "", "", err
+			return "", "", "", "", err
 		}
-		return old, tree, fmt.Sprintf("%s (merge-base %s) → working tree", base, textutil.Prefix(old, 8)), nil
+		return old, tree, Worktree, fmt.Sprintf("%s (merge-base %s) → working tree", base, textutil.Prefix(old, 8)), nil
 	case "working":
-		return r.Git.Head(), tree, "HEAD → working tree (uncommitted, incl. untracked)", nil
+		return r.Git.Head(), tree, Worktree, "HEAD → working tree (uncommitted, incl. untracked)", nil
 	case "since":
 		st, err := r.Store.Load()
 		if err != nil {
-			return "", "", "", err
+			return "", "", "", "", err
 		}
 		if len(st.Reviews) == 0 {
-			return "", "", "", errors.New("no submitted review yet")
+			return "", "", "", "", errors.New("no submitted review yet")
 		}
 		last := st.Reviews[len(st.Reviews)-1]
-		return last.Snapshot, tree, fmt.Sprintf("last review (%s) → working tree", last.SubmittedAt), nil
+		return last.Snapshot, tree, Worktree, fmt.Sprintf("last review (%s) → working tree", last.SubmittedAt), nil
 	}
-	return "", "", "", fmt.Errorf("unknown mode: %s", pyStr(mode))
+	return "", "", "", "", fmt.Errorf("unknown mode: %s", pyStr(mode))
 }
 
 // DiffView is a diff as the UI shows it.
 type DiffView struct {
-	Mode    string          `json:"mode"`
-	Base    string          `json:"base"`
-	Branch  *string         `json:"branch"`
-	OldRev  string          `json:"old_rev"`
-	NewTree string          `json:"new_tree"`
+	Mode    string  `json:"mode"`
+	Base    string  `json:"base"`
+	Branch  *string `json:"branch"`
+	OldRev  string  `json:"old_rev"`
+	NewTree string  `json:"new_tree"`
+	// NewRev is what the new side shows, as a comment target names it: "worktree" for the live
+	// files, or the commit (one commit's view; a stack branch that isn't checked out).
+	NewRev  string          `json:"new_rev"`
 	Label   string          `json:"label"`
 	Commits []string        `json:"commits"`
 	Files   []*git.FileDiff `json:"files"`
@@ -275,18 +279,28 @@ type DiffOptions struct {
 	// skips snapshotting the working tree, which is slow in a big repo, and keeps the file
 	// consistent with the rest of the view the reviewer is looking at.
 	Trees *[2]string
+	// NewRev goes with Trees: the new_rev of that earlier response, which a tree can't tell.
+	NewRev string
 }
 
 // ComputeDiff computes the diff for a view.
 func (r *Repo) ComputeDiff(o DiffOptions) (*DiffView, error) {
-	var old, tree, label string
+	var old, tree, newRev, label string
 	var err error
 	if o.Trees != nil {
 		old, tree = r.Git.Object(o.Trees[0]), r.Git.Object(o.Trees[1])
 		if old == "" || tree == "" {
 			return nil, errors.New("unknown old_rev/new_tree")
 		}
-	} else if old, tree, label, err = r.ResolveView(o.Mode, o.Base, o.Branch, o.Stack, o.Rev); err != nil {
+		// One file re-fetched into a view the client already has: it keeps that view's new_rev,
+		// and so does this answer (the commit can't be read back from a tree).
+		newRev = Worktree
+		if o.NewRev != "" && o.NewRev != Worktree {
+			if newRev = r.Git.Rev(o.NewRev); newRev == "" {
+				return nil, errors.New("unknown new_rev")
+			}
+		}
+	} else if old, tree, newRev, label, err = r.ResolveView(o.Mode, o.Base, o.Branch, o.Stack, o.Rev); err != nil {
 		return nil, err
 	}
 	args := []string{"diff", "--no-color", "--no-ext-diff", "-M", "-U" + strconv.Itoa(o.Context), "--src-prefix=a/", "--dst-prefix=b/"}
@@ -327,7 +341,7 @@ func (r *Repo) ComputeDiff(o DiffOptions) (*DiffView, error) {
 		f.Kind = kind(p)
 		f.Test = f.Kind == "tests"
 	}
-	view := &DiffView{Mode: o.Mode, Base: o.Base, OldRev: old, NewTree: tree, Label: label, Commits: commits, Files: files}
+	view := &DiffView{Mode: o.Mode, Base: o.Base, OldRev: old, NewTree: tree, NewRev: newRev, Label: label, Commits: commits, Files: files}
 	if o.Mode == "stack" && o.Branch != "" {
 		view.Branch = &o.Branch
 	}

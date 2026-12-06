@@ -112,7 +112,7 @@ func TestHTTPGuards(t *testing.T) {
 		t.Fatalf("comment: %d %v", code, c)
 	}
 	code, m := e.post("/api/chat", `{"body": "hello", "ref": {"file": "Foo.kt", "side": "new", "line": 6}}`)
-	if code != 200 || m["ref"].(map[string]any)["anchor"].(map[string]any)["line_text"] != "    return 42 // magic" {
+	if code != 200 || m["ref"].(map[string]any)["selector"].(map[string]any)["line_text"] != "    return 42 // magic" {
 		t.Fatalf("chat: %d %v", code, m)
 	}
 	_, payload := e.get("/api/comments")
@@ -214,6 +214,42 @@ func TestDiffAndRevisionValidation(t *testing.T) {
 	code, _ = e.post("/api/comments", `{"body":"x","file":"Foo.kt","side":"old","line":1,"old_rev":"--output=`+pwned+`"}`)
 	if _, err := os.Stat(pwned); code != 400 || err == nil {
 		t.Fatalf("old_rev injection: %d", code)
+	}
+}
+
+func TestCommentsOnAnyPartOfAFile(t *testing.T) {
+	e := start(t)
+	code, c := e.post("/api/comments", `{"body": "the whole file", "target": {"path": "New File.md", "rev": "worktree"}, "selector": {"type": "file"}}`)
+	if code != 200 || c["target"].(map[string]any)["path"] != "New File.md" || c["selector"].(map[string]any)["type"] != "file" {
+		t.Fatalf("file comment: %d %v", code, c)
+	}
+	for _, bad := range []string{
+		`{"body": "x", "target": {"path": "index.html"}, "selector": {"type": "html-element", "css": "p"}}`,
+		`{"body": "x", "target": {"path": "Foo.kt"}, "selector": {"type": "sideways"}}`,
+		`{"body": "x", "target": {"path": "../secret"}, "selector": {"type": "file"}}`,
+		`{"body": "x", "target": {"path": "Foo.kt", "rev": "--output=x"}, "selector": {"type": "file"}}`,
+		`{"body": "x", "target": {"path": "Foo.kt", "side": "old"}, "selector": {"type": "lines", "line": 1}}`,
+		`{"body": "x", "target": {"path": "Nope.kt"}, "selector": {"type": "file"}}`,
+	} {
+		if code, v := e.post("/api/comments", bad); code != 400 || v["error"] == nil {
+			t.Fatalf("%s: %d %v", bad, code, v)
+		}
+	}
+	if _, v := e.post("/api/comments", `{"body": "x", "target": {"path": "Foo.kt"}, "selector": {"type": "html-element"}}`); !strings.Contains(v["error"].(string), "not supported yet") {
+		t.Fatalf("html-element: %v", v)
+	}
+	code, a := e.get("/api/anchors?path=New+File.md")
+	list := a["comments"].([]any)
+	if code != 200 || len(list) != 1 || list[0].(map[string]any)["id"] != c["id"] || a["hash"] == "" {
+		t.Fatalf("anchors: %d %v", code, a)
+	}
+	if _, f := e.get("/api/file?path=New+File.md"); f["hash"] != a["hash"] {
+		t.Fatalf("file hash %v != anchors hash %v", f["hash"], a["hash"])
+	}
+	for _, q := range []string{"", "path=../x", "path=Foo.kt&rev=--all", "path=Nope.kt"} {
+		if code, v := e.get("/api/anchors?" + q); code != 400 {
+			t.Fatalf("anchors %s: %d %v", q, code, v)
+		}
 	}
 }
 

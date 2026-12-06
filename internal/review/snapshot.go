@@ -2,12 +2,16 @@ package review
 
 import (
 	"bytes"
+	"crypto/sha1"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
 	"path"
 	"strings"
 
+	"github.com/kouui/local-review/internal/anchor"
+	"github.com/kouui/local-review/internal/git"
 	"github.com/kouui/local-review/internal/textutil"
 )
 
@@ -39,7 +43,8 @@ func (r *Repo) SnapshotTree(rev string) (*Tree, error) {
 }
 
 // FileContent is one file of a snapshot. Text is nil for a binary file and for one bigger than
-// MaxFileSize.
+// MaxFileSize. Hash is the git blob id of the content ("" when it is too large to read), which
+// says whether comment anchors were worked out against this same content (see Anchors).
 type FileContent struct {
 	Path     string  `json:"path"`
 	Rev      string  `json:"rev"`
@@ -47,6 +52,7 @@ type FileContent struct {
 	Binary   bool    `json:"binary"`
 	TooLarge bool    `json:"too_large"`
 	Text     *string `json:"text"`
+	Hash     string  `json:"hash"`
 }
 
 // cleanPath accepts a slash-separated path relative to the repository root, as git lists it.
@@ -63,33 +69,43 @@ func IsBinary(data []byte) bool {
 	return bytes.IndexByte(data[:min(len(data), 8000)], 0) >= 0
 }
 
-// SnapshotFile reads a file at rev, or from the working tree when rev is "". Working-tree reads
-// go through the workspace, which refuses paths and symlinks that leave the worktree.
-func (r *Repo) SnapshotFile(p, rev string) (*FileContent, error) {
+// readAt reads a file at a commit (a sha), or from the working tree when rev is "". Working-tree
+// reads go through the workspace, which refuses paths and symlinks that leave the worktree. Data
+// is nil, with the size, for a file bigger than MaxFileSize.
+func (r *Repo) readAt(p, rev string) (data []byte, size int64, err error) {
 	if err := cleanPath(p); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	var data []byte
-	var size int64
 	if rev == "" {
-		var err error
 		data, size, err = r.WS.ReadFileLimit(p, MaxFileSize)
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("no such file: %s", p)
+			return nil, 0, fmt.Errorf("no such file: %s", p)
 		}
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		var ok bool
-		var err error
-		data, size, ok, err = r.Git.RevFile(rev, p, MaxFileSize)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			return nil, fmt.Errorf("no such file at %s: %s", rev, p)
-		}
+		return data, size, err
+	}
+	data, size, ok, err := r.Git.RevFile(rev, p, MaxFileSize)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !ok {
+		return nil, 0, fmt.Errorf("no such file at %s: %s", rev, p)
+	}
+	return data, size, nil
+}
+
+// blobID is git's object id of a blob with this content.
+func blobID(data []byte) string {
+	h := sha1.New()
+	fmt.Fprintf(h, "blob %d\x00", len(data))
+	h.Write(data)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// SnapshotFile reads a file at rev, or from the working tree when rev is "".
+func (r *Repo) SnapshotFile(p, rev string) (*FileContent, error) {
+	data, size, err := r.readAt(p, rev)
+	if err != nil {
+		return nil, err
 	}
 	out := &FileContent{Path: p, Rev: rev, Size: size}
 	switch {
@@ -100,6 +116,113 @@ func (r *Repo) SnapshotFile(p, rev string) (*FileContent, error) {
 	default:
 		text := textutil.DecodeUTF8(data)
 		out.Text = &text
+	}
+	if !out.TooLarge {
+		out.Hash = blobID(data)
+	}
+	return out, nil
+}
+
+// Anchors is where the comments about one file sit in its content at a revision (or in the
+// working tree), for the Snapshot view. Hash is the blob id of the content they were worked out
+// against: the view uses them only while it shows that same content (FileContent.Hash).
+type Anchors struct {
+	Path     string     `json:"path"`
+	Rev      string     `json:"rev"`
+	Commit   *string    `json:"commit"`
+	Hash     string     `json:"hash"`
+	Comments []AnchorAt `json:"comments"`
+}
+
+// AnchorAt is one comment's place in the content.
+type AnchorAt struct {
+	ID string `json:"id"`
+	*Annotation
+}
+
+// Anchors lists the comments that are about the file p at rev ("" for the working tree), with
+// where each is in that content. A comment is about it when
+//
+//   - it was made on that same revision of the file, or on the live file of the checked-out
+//     branch and the working tree is shown: it is found again in this content, or outdated; or
+//   - the file it was made on (at its revision, or live) has exactly this content, wherever it was
+//     made: a comment on the working tree shows on a commit whose file is the same, and the
+//     other way round.
+func (r *Repo) Anchors(p, rev string) (*Anchors, error) {
+	out := &Anchors{Path: p, Rev: rev, Comments: []AnchorAt{}}
+	sha := ""
+	if rev != "" {
+		if sha = r.Git.Rev(rev); sha == "" {
+			return nil, fmt.Errorf("%w: %s", git.ErrUnknownRev, rev)
+		}
+		out.Commit = &sha
+	}
+	data, size, err := r.readAt(p, sha)
+	if err != nil {
+		return nil, err
+	}
+	readable := !(data == nil && size > MaxFileSize)
+	shown := &anchor.Content{} // a file too big to read is there, but no line or quote is found in it
+	if readable {
+		out.Hash = blobID(data)
+		shown = anchor.NewContent(textutil.DecodeUTF8(data))
+	}
+	branch := r.Git.Branch()
+	// The content of each other place a comment can be about, read once: a commit's file (rev),
+	// or the live file of a branch ("" for the checked-out one).
+	type place struct{ branch, rev string }
+	type file struct {
+		data []byte
+		ok   bool
+	}
+	other := map[place]file{}
+	sameContent := func(pl place) bool {
+		if !readable {
+			return false
+		}
+		f, seen := other[pl]
+		if !seen {
+			var d []byte
+			var sz int64
+			var err error
+			ok := true
+			switch {
+			case pl.rev != Worktree:
+				d, sz, ok, err = r.Git.RevFile(pl.rev, p, MaxFileSize)
+			case pl.branch == "":
+				d, sz, err = r.WS.ReadFileLimit(p, MaxFileSize)
+			default:
+				d, sz, ok, err = r.Git.RevFile(pl.branch, p, MaxFileSize)
+			}
+			f = file{d, ok && err == nil && sz <= MaxFileSize}
+			other[pl] = f
+		}
+		return f.ok && string(f.data) == string(data)
+	}
+	err = r.Store.Read(func(st *State) error {
+		for _, c := range st.Comments {
+			if c.Path() != p || c.Selector == nil {
+				continue
+			}
+			live := !c.Pinned() && !c.OldSide()
+			liveOn := c.Branch.Get() // the branch whose live file a live comment is about
+			if liveOn == branch {
+				liveOn = ""
+			}
+			switch {
+			case c.Pinned() && sha != "" && c.Target.Rev == sha:
+			case live && liveOn == "" && sha == "":
+			case live && sameContent(place{liveOn, Worktree}):
+			case c.Pinned() && sameContent(place{"", c.Target.Rev}):
+			default:
+				continue
+			}
+			out.Comments = append(out.Comments, AnchorAt{ID: c.ID, Annotation: annotation(position(&c.Location, func() *anchor.Content { return shown }))})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }

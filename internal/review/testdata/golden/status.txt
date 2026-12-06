@@ -1,0 +1,3 @@
+draft=1 open=3 replied=0 addressed=0 resolved=1 chat=1
+[local-review] 3 open review comment(s) in this worktree. Run `local-review list` to see them.
+[local-review] 1 unanswered chat message(s) in this worktree. Run `local-review chat` to read them.

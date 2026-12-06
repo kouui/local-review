@@ -5,6 +5,7 @@
   import { autofocus } from '../../lib/actions';
   import { langFor } from '../../lib/highlight';
   import { linesLabel } from '../../lib/labels';
+  import { linesOf, pathOf, quoteOf } from '../../lib/location';
   import { useApp } from '../../lib/state/app.svelte';
   import type { Comment } from '../../lib/types';
   import Markdown from '../common/Markdown.svelte';
@@ -20,12 +21,16 @@
   let busy = $state(false);
 
   const folded = $derived((c.status === 'resolved' || (c.status === 'addressed' && !!c.outdated)) && !ui.unfolded.has(c.id));
-  const lang = $derived(langFor(c.file));
+  const lang = $derived(langFor(pathOf(c)));
   const ranged = $derived(!showLoc && !c.outdated && !!c.current_start && !!c.current_line && c.current_start < c.current_line);
   const msgs = $derived([{ author: c.author, body: c.body, at: c.submitted_at || c.created_at }, ...c.replies]);
+  // The code a thread is about, where it isn't shown right above it: a line comment's original
+  // context (when it is away from its line, or the line is gone), and always a quote.
+  const quote = $derived(quoteOf(c));
   const ctx = $derived.by(() => {
-    const a = c.anchor;
-    if (!c.file || !a || !(showLoc || c.outdated)) return '';
+    if (quote) return quote.exact;
+    const a = linesOf(c);
+    if (!a || !(showLoc || c.outdated)) return '';
     return [...(a.range_text ? a.range_text.slice(0, -1) : a.before), a.line_text, ...a.after].join('\n');
   });
 
@@ -67,7 +72,7 @@
   }
   // Hovering a range comment lights up the lines it covers.
   function enter() {
-    if (ranged && fileKey && !ui.drag) ui.hover = { file: fileKey, side: c.side ?? 'new', start: c.current_start!, end: c.current_line! };
+    if (ranged && fileKey && !ui.drag) ui.hover = { file: fileKey, side: c.target?.side ?? 'new', start: c.current_start!, end: c.current_line! };
   }
   function leave() {
     if (ui.hover && fileKey) ui.hover = null;
@@ -93,7 +98,7 @@
   </div>
   {#if !folded}
     <div class="tbody">
-      {#if ctx}<div class="msg"><pre class="ctx" data-content>{ctx}</pre></div>{/if}
+      {#if ctx}<div class="msg"><pre class="ctx" class:quote data-content data-testid="thread-context">{ctx}</pre></div>{/if}
       {#each msgs as m, k (k)}
         <div class="msg" class:agent={m.author !== 'reviewer'} data-testid="msg">
           <span class="who">{#if m.author === 'reviewer'}{t('you')}{:else}<span data-content>{m.author}</span>{/if}</span><span class="when">{when(m.at)}</span>
@@ -141,4 +146,5 @@
   .reply { padding: 10px 14px; border-top: 1px solid var(--divider); }
   .reply textarea { min-height: 38px; }
   .edit { margin-top: 4px; }
+  .ctx.quote { border-left: 3px solid var(--warn); white-space: pre-wrap; }
 </style>

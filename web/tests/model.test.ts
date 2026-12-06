@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { kindOf, sortByKind, sumLines } from '../src/lib/kinds';
 import { linesLabel } from '../src/lib/labels';
-import { placeComments, visibleOn } from '../src/lib/placement';
+import { placeComments, sideFor, visibleOn } from '../src/lib/placement';
 import { reconcile } from '../src/lib/state/review.svelte';
 import { splitText } from '../src/lib/text';
 import { allDirs, dirsOf, fileTree, isDir } from '../src/lib/tree';
-import type { Comment, FileDiff } from '../src/lib/types';
+import type { Comment, FileDiff, Selector, Side } from '../src/lib/types';
+import { locText, placeRequest, requestAt, shortQuote } from '../src/lib/location';
 
 const fd = (path: string, extra: Partial<FileDiff> = {}): FileDiff => ({
   old_path: path, new_path: path, path, status: 'modified', binary: false, additions: 1, deletions: 1, hash: 'h',
@@ -14,7 +15,12 @@ const fd = (path: string, extra: Partial<FileDiff> = {}): FileDiff => ({
 });
 const comment = (id: string, extra: Partial<Comment>): Comment => ({
   id, status: 'open', review_id: null, created_at: '', author: 'reviewer', body: id, replies: [], head: '',
-  file: null, side: null, anchor: null, old_rev: null, ...extra,
+  target: null, selector: null, ...extra,
+});
+const anchor = { line: 5, line_text: 'x', before: [], after: [] };
+/** A comment on lines of a file: on the live files, or on the old side's revision. */
+const on = (path: string, side: Side | null, rev = 'worktree', selector: Selector = { type: 'lines', ...anchor }): Partial<Comment> => ({
+  target: { path, rev, side }, selector,
 });
 
 describe('fileTree', () => {
@@ -44,26 +50,47 @@ describe('placeComments', () => {
   it('puts threads under their line, above the file, with other files, or with general ones', () => {
     const cs = [
       comment('general', {}),
-      comment('line', { file: 'A.kt', side: 'new', current_line: 5 }),
-      comment('oldline', { file: 'A.kt', side: 'old', current_line: 5, old_rev: 'r1' }),
-      comment('staleold', { file: 'A.kt', side: 'old', current_line: 5, old_rev: 'r0' }),
-      comment('outside', { file: 'A.kt', side: 'new', current_line: 99 }),
-      comment('outdated', { file: 'A.kt', side: 'new', current_line: 5, outdated: true }),
-      comment('renamed', { file: 'New.kt', side: 'new', current_line: 5 }),
-      comment('elsewhere', { file: 'Z.kt', side: 'new', current_line: 1 }),
+      comment('line', { ...on('A.kt', 'new'), current_line: 5 }),
+      comment('snapshot', { ...on('A.kt', null), current_line: 6 }),
+      comment('oldline', { ...on('A.kt', 'old', 'r1'), current_line: 5 }),
+      comment('staleold', { ...on('A.kt', 'old', 'r0'), current_line: 5 }),
+      comment('outside', { ...on('A.kt', 'new'), current_line: 99 }),
+      comment('outdated', { ...on('A.kt', 'new'), current_line: 5, outdated: true }),
+      comment('file', { ...on('A.kt', null, 'worktree', { type: 'file' }), current_line: null }),
+      comment('quote', { ...on('A.kt', null, 'worktree', { type: 'text-quote', exact: 'b', prefix: '', suffix: '', position: 0 }), current_line: 5 }),
+      comment('renamed', { ...on('New.kt', 'new'), current_line: 5 }),
+      comment('elsewhere', { ...on('Z.kt', 'new'), current_line: 1 }),
+      comment('commit', { ...on('A.kt', null, 'r0'), current_line: 5 }),
     ];
-    const p = placeComments(files, cs, 'r1', rendered);
+    const p = placeComments(files, cs, { mode: 'branch', old_rev: 'r1', new_rev: 'worktree' }, rendered);
     expect(p.general.map((c) => c.id)).toEqual(['general']);
-    expect(p.other.map((c) => c.id)).toEqual(['staleold', 'elsewhere']);
+    expect(p.other.map((c) => c.id)).toEqual(['staleold', 'elsewhere', 'commit']);
     const a = p.files.get('A.kt')!;
     expect(a.lines.get('n:5')!.map((c) => c.id)).toEqual(['line']);
+    expect(a.lines.get('n:6')).toBeUndefined(); // line 6 isn't on the page
     expect(a.lines.get('o:5')!.map((c) => c.id)).toEqual(['oldline']);
-    expect(a.outside.map((c) => c.id)).toEqual(['outside', 'outdated']);
+    expect(a.outside.map((c) => c.id)).toEqual(['snapshot', 'outside', 'outdated', 'file', 'quote']);
     expect(p.files.get('New.kt')!.lines.get('n:5')!.map((c) => c.id)).toEqual(['renamed']);
   });
 
+  it('puts a comment on a commit on the side that shows that commit', () => {
+    const cs = [comment('mine', { ...on('A.kt', null, 'c1'), current_line: 5 }), comment('old', { ...on('A.kt', 'old', 'c1'), current_line: 5 })];
+    const p = placeComments(files, cs, { mode: 'commit', old_rev: 'c0', new_rev: 'c1' }, rendered);
+    expect(p.files.get('A.kt')!.lines.get('n:5')!.map((c) => c.id)).toEqual(['mine', 'old']);
+  });
+
+  it('keeps comments on the live files off the new side of one commit, but not of a stack branch', () => {
+    const cs = [comment('live', { ...on('A.kt', 'new'), current_line: 5 })];
+    const commit = placeComments(files, cs, { mode: 'commit', old_rev: 'c0', new_rev: 'c1' }, rendered);
+    expect(commit.other.map((c) => c.id)).toEqual(['live']);
+    const stack = placeComments(files, cs, { mode: 'stack', old_rev: 'c0', new_rev: 'c1' }, rendered);
+    expect(stack.files.get('A.kt')!.lines.get('n:5')!.map((c) => c.id)).toEqual(['live']);
+    expect(sideFor('worktree', { mode: 'compare', old_rev: 'c0', new_rev: 'worktree' })).toBe('new');
+    expect(sideFor('c9', { mode: 'commit', old_rev: 'c0', new_rev: 'c1' })).toBeNull();
+  });
+
   it('puts threads of a file whose lines are not on the page above it', () => {
-    const p = placeComments(files, [comment('x', { file: 'A.kt', side: 'new', current_line: 5 })], 'r1', () => false);
+    const p = placeComments(files, [comment('x', { ...on('A.kt', 'new'), current_line: 5 })], { mode: 'branch', old_rev: 'r1', new_rev: 'worktree' }, () => false);
     expect(p.files.get('A.kt')!.outside.map((c) => c.id)).toEqual(['x']);
   });
 
@@ -71,6 +98,30 @@ describe('placeComments', () => {
     expect(visibleOn({ branch: null }, 'b')).toBe(true);
     expect(visibleOn({ branch: 'a' }, 'b')).toBe(false);
     expect(visibleOn({ branch: 'b' }, 'b')).toBe(true);
+  });
+});
+
+describe('locations', () => {
+  it('make requests for lines, ranges and files', () => {
+    expect(placeRequest({ path: 'a', rev: 'worktree', side: null, kind: 'lines', line: 7, start_line: 5 })).toEqual({
+      target: { path: 'a', rev: 'worktree', side: null }, selector: { type: 'lines', line: 7, start_line: 5 } });
+    expect(placeRequest({ path: 'a', rev: 'worktree', side: 'new', kind: 'lines', line: 7, start_line: 7 }).selector).toEqual({ type: 'lines', line: 7 });
+    expect(placeRequest({ path: 'p.png', rev: 'abc', side: null, kind: 'file' })).toEqual({
+      target: { path: 'p.png', rev: 'abc', side: null }, selector: { type: 'file' } });
+  });
+
+  it('make a comment where a reference is now', () => {
+    const r = comment('r', { ...on('A.kt', 'new'), current_line: 9, current_start: 8 });
+    expect(requestAt(r)).toEqual({ target: { path: 'A.kt', rev: 'worktree', side: 'new' }, selector: { type: 'lines', line: 9, start_line: 8 } });
+    // A quote keeps the context that tells its occurrence apart, for the server to find it again.
+    const q = comment('q', on('A.kt', null, 'worktree', { type: 'text-quote', exact: 'x', prefix: 'a ', suffix: ' b', position: 4 }));
+    expect(requestAt(q).selector).toEqual({ type: 'text-quote', exact: 'x', prefix: 'a ', suffix: ' b', position: 4 });
+  });
+
+  it('describe where they are', () => {
+    expect(locText(comment('a', { ...on('A.kt', 'new'), current_line: 9, current_start: 8 }), '(file)')).toBe('A.kt:8–9');
+    expect(locText(comment('a', on('A.png', null, 'worktree', { type: 'file' })), '(file)')).toBe('A.png (file)');
+    expect(shortQuote('a  long\n quote that goes on and on and on and on and on')).toBe('a long quote that goes on and on and on…');
   });
 });
 
