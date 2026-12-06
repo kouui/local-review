@@ -163,17 +163,26 @@ func parsePage(src string) *page {
 	}
 	marks(root)
 	ends := p.endsOf(toks, start)
+	texts := p.textSpans(root)
 
 	var walk func(n *html.Node) span
 	walk = func(n *html.Node) span {
+		if n.Type == html.TextNode {
+			if s, ok := texts[n]; ok {
+				return s
+			}
+			return span{-1, -1}
+		}
 		s := span{-1, -1}
-		if k, ok := start[n]; ok {
-			s = span{toks[k].from, ends[n]}
+		_, explicit := start[n]
+		if explicit {
+			s = span{toks[start[n]].from, ends[n]}
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
 			cs := walk(c)
-			// An element the parser made up (html, head, body, tbody) spans its children.
-			if cs.from >= 0 && n.Type == html.ElementNode {
+			// An element the parser made up (html, head, body, tbody) spans its children, its
+			// text included ("Intro<p>Body</p>Tail" without a <body> tag).
+			if cs.from >= 0 && n.Type == html.ElementNode && (c.Type == html.ElementNode || !explicit) {
 				if s.from < 0 || cs.from < s.from {
 					s.from = cs.from
 				}
@@ -187,6 +196,31 @@ func parsePage(src string) *page {
 	}
 	walk(root)
 	return p
+}
+
+// textSpans finds the source of the page's text nodes: in document order, each is the next
+// place its text has in the page's text (p.text, read from the source in order). A text node
+// the parser moved (out of a table, say) may not be found; it has no span then.
+func (p *page) textSpans(root *html.Node) map[*html.Node]span {
+	out := map[*html.Node]span{}
+	at := 0
+	var walk func(n *html.Node)
+	walk = func(n *html.Node) {
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			switch {
+			case c.Type == html.TextNode && c.Data != "":
+				if i := strings.Index(p.text[at:], c.Data); i >= 0 {
+					from, to := at+i, at+i+len(c.Data)
+					out[c] = span{p.textAt[from].from, p.textAt[to-1].to}
+					at = to
+				}
+			case c.Type == html.ElementNode && !unshown[c.Data]:
+				walk(c)
+			}
+		}
+	}
+	walk(root)
+	return out
 }
 
 // endsOf works out where each element ends in the source. An element ends after its end tag,

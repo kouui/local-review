@@ -186,6 +186,35 @@ func TestElementsEndAsTheBrowserEndsThem(t *testing.T) {
 	}
 }
 
+// Elements the parser makes up (html, head, body) span their text too, not just their elements.
+func TestMadeUpElementsSpanTheirText(t *testing.T) {
+	for _, c := range []struct{ src, css, want, fallback string }{
+		{"Intro\n<p>Body</p>\nTail", "body", "Intro\n<p>Body</p>\nTail", "Intro"},
+		{"Intro\n<p>Body</p>\nTail", "html", "Intro\n<p>Body</p>\nTail", "Intro"},
+		{"Just text", "body", "Just text", "Just text"},
+		{"<title>T</title>\nHello <b>there</b>", "body", "Hello <b>there</b>", "Hello"},
+	} {
+		p := parsePage(c.src)
+		n := p.query(c.css)
+		if n == nil {
+			t.Fatalf("%q %s: not found", c.src, c.css)
+		}
+		s, ok := p.at[n]
+		if !ok || c.src[s.from:s.to] != c.want {
+			t.Errorf("%q %s: %v %q", c.src, c.css, ok, c.src[max(s.from, 0):max(s.to, 0)])
+			continue
+		}
+		e := mustElement(t, c.src, c.css)
+		if e.Fallback == nil || e.Fallback.Exact != c.fallback {
+			t.Errorf("%q %s: fallback %+v", c.src, c.css, e.Fallback)
+		}
+	}
+	f, ok := Find(&Selector{Type: TypeHTMLElement, Element: mustElement(t, "Intro\n<p>Body</p>\nTail", "body")}, NewContent("Intro\n<p>Body</p>\nTail"))
+	if !ok || f.Start != 1 || f.End != 3 {
+		t.Errorf("body found at %+v %v", f, ok)
+	}
+}
+
 // A page's own attributes can't pass for the marks the parse puts on its elements.
 func TestHostileAttributes(t *testing.T) {
 	src := "<body>\n<p data-local-review-at=\"-1\">a</p>\n<p data-local-review-at=\"99999999999999999999\">b</p>\n" +
