@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# End-to-end smoke test of the built binary, following the README's usage section on the
-# example repo: serve → comment → submit → watch → list → reply → chat → clean.
+# End-to-end smoke test of the built binary, following the README's commands on the example
+# repo: serve → comment → submit → watch → list → reply → chat → clean → detach.
 #
 # The binary is built, copied to a directory with nothing else in it, and run with a PATH that
 # has only git (no node: the UI is embedded). The reviewer's side (comments, submit, a chat
@@ -177,6 +177,15 @@ echo "$out"
 expect "$out" "pass --force" "clean --all with a draft"
 local-review clean --all --force $portflag
 expect "$(local-review list --all)" "No open review comments." "clean --all --force discards the rest"
+
+step "local-review detach"
+local-review serve --no-open --base main $portflag
+expect "$(local-review worktrees $portflag)" "tipcalc" "serve attaches the worktree again"
+out="$(local-review detach $portflag)"
+echo "$out"
+expect "$out" "detached" "detach"
+out="$(local-review worktrees $portflag)"
+case "$out" in *tipcalc*) echo "$out" >&2; fail "worktree still served after detach" ;; esac
 
 # Each local-review command the README shows was run above, with each long option the README
 # gives it (in its comment too): checked against runs.log, what was run, not this script's text.
