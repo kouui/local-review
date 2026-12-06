@@ -3,9 +3,28 @@ package textutil
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"unicode/utf8"
 )
+
+// DecodeOne parses data as exactly one JSON value into v, like Python's json.loads: anything
+// but whitespace after the value is an error. With useNumber, numbers decode as json.Number.
+func DecodeOne(data []byte, v any, useNumber bool) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if useNumber {
+		dec.UseNumber()
+	}
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return fmt.Errorf("extra data after the JSON value at offset %d", dec.InputOffset())
+	}
+	return nil
+}
 
 // JSON encodes v compactly, without HTML escaping and with every non-ASCII character escaped
 // as \uXXXX, like Python's json.dumps (ensure_ascii). ASCII-only output reads back the same

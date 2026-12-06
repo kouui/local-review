@@ -21,10 +21,8 @@ func DecodeData(body []byte) (Data, error) {
 	if len(strings.TrimSpace(string(body))) == 0 {
 		return Data{}, nil
 	}
-	dec := json.NewDecoder(strings.NewReader(string(body)))
-	dec.UseNumber()
 	var v any
-	if err := dec.Decode(&v); err != nil {
+	if err := textutil.DecodeOne(body, &v, true); err != nil {
 		return nil, fmt.Errorf("invalid JSON: %v", err)
 	}
 	m, ok := v.(map[string]any)

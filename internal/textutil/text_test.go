@@ -68,3 +68,17 @@ func TestRepr(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeOneRefusesTrailingData(t *testing.T) {
+	var v any
+	for _, ok := range []string{`{"a":1}`, "{\"a\":1}\n  \t", ` [1,2] `} {
+		if err := DecodeOne([]byte(ok), &v, false); err != nil {
+			t.Errorf("DecodeOne(%q): %v", ok, err)
+		}
+	}
+	for _, bad := range []string{`{"a":1}garbage`, `{"a":1}{"b":2}`, `{"a":1} 1`, `{"a":`, ``} {
+		if err := DecodeOne([]byte(bad), &v, false); err == nil {
+			t.Errorf("DecodeOne(%q) accepted it", bad)
+		}
+	}
+}

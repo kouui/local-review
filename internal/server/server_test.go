@@ -97,7 +97,17 @@ func TestHTTPGuards(t *testing.T) {
 	if code, _, _ := e.do("GET", "/api/meta", "", map[string]string{"Host": "localhost:1"}); code != 200 {
 		t.Fatalf("localhost: %d", code)
 	}
-	code, c := e.post("/api/comments", `{"file": "Foo.kt", "side": "new", "line": 6, "body": "hi"}`)
+	// Like Python's json.loads, a body with anything after the JSON object is refused and
+	// changes nothing.
+	for _, bad := range []string{`{"body":"x"}garbage`, `{"body":"x"}{"body":"y"}`, `{"body":"x"} 1`} {
+		if code, v := e.post("/api/comments", bad); code != 400 || v["error"] == nil {
+			t.Fatalf("trailing data %q: %d %v", bad, code, v)
+		}
+	}
+	if _, payload := e.get("/api/comments"); len(payload["comments"].([]any)) != 0 {
+		t.Fatalf("a refused body created a comment: %v", payload["comments"])
+	}
+	code, c := e.post("/api/comments", "{\"file\": \"Foo.kt\", \"side\": \"new\", \"line\": 6, \"body\": \"hi\"}\n  ")
 	if code != 200 || c["status"] != "draft" {
 		t.Fatalf("comment: %d %v", code, c)
 	}
