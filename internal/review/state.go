@@ -1,8 +1,6 @@
 package review
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -152,8 +150,9 @@ func (s *Store) Load() (*State, error) {
 		return nil, err
 	}
 	st := emptyState()
-	dec := json.NewDecoder(bytes.NewReader(data))
-	if err := dec.Decode(st); err != nil {
+	// Like Python's json.load, anything after the object makes the file unreadable, so a
+	// corrupt file is reported instead of silently losing the tail on the next write.
+	if err := textutil.DecodeOne(data, st, false); err != nil {
 		return nil, fmt.Errorf("cannot read %s: %v", s.StatePath(), err)
 	}
 	st.normalize()

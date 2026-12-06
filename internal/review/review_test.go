@@ -411,6 +411,21 @@ func TestOlderStateWithoutChatLoads(t *testing.T) {
 	}
 }
 
+func TestStateWithTrailingDataIsRefusedNotRewritten(t *testing.T) {
+	f := setup(t)
+	corrupt := []byte(`{"version": 1, "reviews": [], "comments": []}{"tail": "kept"}`)
+	os.WriteFile(f.repo.Store.StatePath(), corrupt, 0o666)
+	if _, err := f.repo.Store.Load(); err == nil {
+		t.Fatal("Load accepted a state file with data after the object")
+	}
+	if _, err := f.repo.AddChat(Data{"body": "hi"}); err == nil {
+		t.Fatal("a write went ahead on a corrupt state file")
+	}
+	if got, _ := os.ReadFile(f.repo.Store.StatePath()); string(got) != string(corrupt) {
+		t.Fatalf("the corrupt file was rewritten: %s", got)
+	}
+}
+
 func TestIgnoreWhitespaceAndSingleFile(t *testing.T) {
 	f := setup(t)
 	// Re-indent Foo.kt in the working tree: a whitespace-only change on top of the branch.
