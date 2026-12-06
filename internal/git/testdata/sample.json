@@ -1,0 +1,252 @@
+[
+ {
+  "old_path": "b.bin",
+  "new_path": "b.bin",
+  "status": "modified",
+  "binary": true,
+  "hunks": [],
+  "additions": 0,
+  "deletions": 0,
+  "hash": "a5518ecfe888da7a",
+  "path": "b.bin"
+ },
+ {
+  "old_path": "gone.txt",
+  "new_path": null,
+  "status": "deleted",
+  "binary": false,
+  "hunks": [
+   {
+    "header": "@@ -1 +0,0 @@",
+    "section": "",
+    "lines": [
+     {
+      "t": "del",
+      "o": 1,
+      "n": null,
+      "s": "gone"
+     }
+    ]
+   }
+  ],
+  "additions": 0,
+  "deletions": 1,
+  "hash": "6df9e6925b8d2288",
+  "path": "gone.txt"
+ },
+ {
+  "old_path": "keep.txt",
+  "new_path": "keep.txt",
+  "status": "modified",
+  "binary": false,
+  "hunks": [
+   {
+    "header": "@@ -1,3 +1,3 @@",
+    "section": "",
+    "lines": [
+     {
+      "t": "ctx",
+      "o": 1,
+      "n": 1,
+      "s": "a"
+     },
+     {
+      "t": "del",
+      "o": 2,
+      "n": null,
+      "s": "b"
+     },
+     {
+      "t": "add",
+      "o": null,
+      "n": 2,
+      "s": "B"
+     },
+     {
+      "t": "ctx",
+      "o": 3,
+      "n": 3,
+      "s": "c"
+     }
+    ]
+   }
+  ],
+  "additions": 1,
+  "deletions": 1,
+  "hash": "1cde6a1826bc5796",
+  "path": "keep.txt"
+ },
+ {
+  "old_path": "mode.sh",
+  "new_path": "mode.sh",
+  "status": "modified",
+  "binary": false,
+  "hunks": [],
+  "additions": 0,
+  "deletions": 0,
+  "hash": "c4d1c983353f20b9",
+  "path": "mode.sh"
+ },
+ {
+  "old_path": "old.txt",
+  "new_path": "new.txt",
+  "status": "renamed",
+  "binary": false,
+  "hunks": [
+   {
+    "header": "@@ -2,4 +2,4 @@ one",
+    "section": "one",
+    "lines": [
+     {
+      "t": "ctx",
+      "o": 2,
+      "n": 2,
+      "s": "two"
+     },
+     {
+      "t": "ctx",
+      "o": 3,
+      "n": 3,
+      "s": "three"
+     },
+     {
+      "t": "ctx",
+      "o": 4,
+      "n": 4,
+      "s": "four"
+     },
+     {
+      "t": "del",
+      "o": 5,
+      "n": null,
+      "s": "five"
+     },
+     {
+      "t": "add",
+      "o": null,
+      "n": 5,
+      "s": "five!"
+     }
+    ]
+   }
+  ],
+  "additions": 1,
+  "deletions": 1,
+  "hash": "868fb1a6f6c15efb",
+  "path": "new.txt"
+ },
+ {
+  "old_path": "nonl.txt",
+  "new_path": "nonl.txt",
+  "status": "modified",
+  "binary": false,
+  "hunks": [
+   {
+    "header": "@@ -1 +1 @@",
+    "section": "",
+    "lines": [
+     {
+      "t": "del",
+      "o": 1,
+      "n": null,
+      "s": "x"
+     },
+     {
+      "t": "add",
+      "o": null,
+      "n": 1,
+      "s": "y"
+     }
+    ]
+   }
+  ],
+  "additions": 1,
+  "deletions": 1,
+  "hash": "0d72c1a294567c98",
+  "path": "nonl.txt"
+ },
+ {
+  "old_path": "sp ace.txt",
+  "new_path": "sp ace.txt",
+  "status": "modified",
+  "binary": false,
+  "hunks": [
+   {
+    "header": "@@ -1 +1 @@",
+    "section": "",
+    "lines": [
+     {
+      "t": "del",
+      "o": 1,
+      "n": null,
+      "s": "hi"
+     },
+     {
+      "t": "add",
+      "o": null,
+      "n": 1,
+      "s": "bye"
+     }
+    ]
+   }
+  ],
+  "additions": 1,
+  "deletions": 1,
+  "hash": "adc2bfede7fb391c",
+  "path": "sp ace.txt"
+ },
+ {
+  "old_path": "ta\\tb.txt",
+  "new_path": "ta\\tb.txt",
+  "status": "modified",
+  "binary": false,
+  "hunks": [
+   {
+    "header": "@@ -1 +1 @@",
+    "section": "",
+    "lines": [
+     {
+      "t": "del",
+      "o": 1,
+      "n": null,
+      "s": "t"
+     },
+     {
+      "t": "add",
+      "o": null,
+      "n": 1,
+      "s": "u"
+     }
+    ]
+   }
+  ],
+  "additions": 1,
+  "deletions": 1,
+  "hash": "7e739f7cbfd58f67",
+  "path": "ta\\tb.txt"
+ },
+ {
+  "old_path": null,
+  "new_path": "\u00e9.txt",
+  "status": "added",
+  "binary": false,
+  "hunks": [
+   {
+    "header": "@@ -0,0 +1 @@",
+    "section": "",
+    "lines": [
+     {
+      "t": "add",
+      "o": null,
+      "n": 1,
+      "s": "caf\u00e9 \ufffd"
+     }
+    ]
+   }
+  ],
+  "additions": 1,
+  "deletions": 0,
+  "hash": "05bfd9e678b72490",
+  "path": "\u00e9.txt"
+ }
+]
