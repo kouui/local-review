@@ -19,7 +19,7 @@
   const u = $derived(diff.fileUi[f.path] ?? { collapsed: false, loaded: false, busy: false });
   const kind = $derived(kindOf(f));
   const large = $derived(f.additions + f.deletions > LARGE);
-  const fileForms = $derived(ui.formsFor(f.path).filter((x) => x.slot === 'file'));
+  const fileForms = $derived(ui.formsFor(f.path, diff.viewKey).filter((x) => x.slot === 'file'));
 </script>
 
 <section class="file" class:collapsed={u.collapsed} id="f{i}" data-path={f.path} data-testid="file">

@@ -8,7 +8,7 @@
   import type { CommentForm } from '../../lib/state/ui.svelte';
 
   let { fileKey, form }: { fileKey: string; form: CommentForm } = $props();
-  const { review, diff, ui } = useApp();
+  const { review, ui } = useApp();
   let busy = $state(false);
 
   async function save() {
@@ -16,7 +16,7 @@
     busy = true;
     form.error = '';
     try {
-      await review.addComment({ ...form.target, body: form.text, branch: diff.reviewBranch });
+      await review.addComment({ ...form.target, body: form.text, branch: form.branch });
       ui.closeForm(fileKey, form);
     } catch (e) {
       form.error = (e as Error).message;
@@ -26,7 +26,7 @@
   }
   function toChat() {
     const text = form.text.trim();
-    ui.chatRef = { ...form.target, branch: diff.reviewBranch };
+    ui.chatRef = { ...form.target, branch: form.branch };
     if (text) ui.chatText = ui.chatText.trim() ? `${ui.chatText.trim()}\n\n${text}` : text;
     ui.closeForm(fileKey, form);
     ui.setChatOpen(true);

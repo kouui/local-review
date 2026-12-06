@@ -10,12 +10,12 @@ export function openLineForm(app: App, f: FileDiff, side: Side, start: number, e
   app.ui.lastLine = { file: f.path, side, line: end };
   app.ui.openForm(f.path, slotKey(side, end), {
     file, side, line: end, ...(start < end ? { start_line: start } : {}), old_rev: app.diff.view?.old_rev,
-  });
+  }, app.diff.viewKey, app.diff.reviewBranch);
 }
 
 /** File-level comments anchor to line 1 of the new file. */
 export function openFileForm(app: App, f: FileDiff) {
   if (!f.new_path) return;
   app.diff.ui(f).collapsed = false;
-  app.ui.openForm(f.path, 'file', { file: f.new_path, side: 'new', line: 1 });
+  app.ui.openForm(f.path, 'file', { file: f.new_path, side: 'new', line: 1 }, app.diff.viewKey, app.diff.reviewBranch);
 }

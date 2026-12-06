@@ -125,6 +125,13 @@ export class DiffStore {
   /** The branch the comments of this view belong to: the stack branch in the stack view. */
   reviewBranch = $derived(this.view && this.view.mode === 'stack' ? this.view.branch : null);
 
+  /**
+   * Which code the view's line numbers refer to: the mode, the stack branch and the old side.
+   * A comment form belongs to the view it was opened in. (Not new_tree: the working-tree
+   * snapshot changes on every reload of the same view.)
+   */
+  viewKey = $derived(this.view ? `${this.view.mode}|${this.view.branch ?? ''}|${this.view.old_rev}` : '');
+
   /** The branch whose code the view shows. */
   get shownBranch(): string {
     return this.mode === 'stack' ? this.stackBranch : this.meta.branch;

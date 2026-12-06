@@ -18,6 +18,10 @@ export interface Range {
 export interface CommentForm {
   /** Where the form sits: `<side>:<line>` under a line, or `file` above the file's lines. */
   slot: string;
+  /** The diff view it was opened in (DiffStore.viewKey); it only shows, and saves, there. */
+  view: string;
+  /** The branch its comment belongs to, fixed when it was opened (the stack branch, or null). */
+  branch: string | null;
   target: Target;
   text: string;
   error: string;
@@ -108,17 +112,18 @@ export class UiStore {
     this.banner = null;
   }
 
-  formsFor(file: string): CommentForm[] {
-    return this.forms[file] ?? [];
+  /** The file's forms opened in this view; those of other views wait until it's shown again. */
+  formsFor(file: string, view: string): CommentForm[] {
+    return (this.forms[file] ?? []).filter((f) => f.view === view);
   }
 
   /** Opens a form (or focuses the one already there). Untouched forms in the file are replaced. */
-  openForm(file: string, slot: string, target: Target): CommentForm {
+  openForm(file: string, slot: string, target: Target, view: string, branch: string | null): CommentForm {
     const list = (this.forms[file] ??= []);
-    const existing = list.find((f) => f.slot === slot && sameTarget(f.target, target));
+    const existing = list.find((f) => f.view === view && f.slot === slot && sameTarget(f.target, target));
     if (existing) return existing;
     const kept = list.filter((f) => f.text.trim());
-    kept.push({ slot, target, text: '', error: '' });
+    kept.push({ slot, view, branch, target, text: '', error: '' });
     this.forms[file] = kept;
     return kept[kept.length - 1];
   }

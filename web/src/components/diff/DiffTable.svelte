@@ -12,12 +12,12 @@
 
   let { f, lines, sbs }: { f: FileDiff; lines: Map<string, Comment[]> | undefined; sbs: boolean } = $props();
   const app = useApp();
-  const { ui } = app;
+  const { diff, ui } = app;
 
   const unified = $derived(sbs ? [] : unifiedRows(f));
   const split = $derived(sbs ? splitRows(f) : []);
   const cols = $derived(sbs ? 4 : 3);
-  const forms = $derived(ui.formsFor(f.path).filter((x) => x.slot !== 'file'));
+  const forms = $derived(ui.formsFor(f.path, diff.viewKey).filter((x) => x.slot !== 'file'));
   const slots = $derived(new Set([...(lines?.keys() ?? []), ...forms.map((x) => x.slot)]));
   const ranges = $derived.by(() => {
     const out: Range[] = [];
