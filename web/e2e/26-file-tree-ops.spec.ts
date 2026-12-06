@@ -36,6 +36,8 @@ test('a folder is copied and pasted with the keyboard; a taken name gets " (copy
   expect(disk('dest/src/a.txt')).toBe('aaa\n');
   expect(disk('dest/src/sub/b.txt')).toBe('bbb\n');
   expect(disk('src/a.txt')).toBe('aaa\n'); // a copy, not a move
+  // The page's own change isn't flagged as one made on disk by someone else.
+  expect(await page.getByTestId('tree-changed').count()).toBe(0);
 
   // Pasted where its name is taken (next to itself, from a file's row: into the file's folder).
   await row(page, 'loose.txt').focus();

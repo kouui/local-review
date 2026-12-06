@@ -235,6 +235,7 @@ export const zh = {
   'fs.pathHint': '从仓库根目录算起的路径，可以带文件夹，例如 src/new.txt',
   'fs.deleteTitle': '删除',
   'fs.deleteConfirm': '把 {path} 移到回收站？之后可以从回收站恢复。',
+  'fs.deleteOk': '删除',
   'fs.deleteUnsaved': '编辑器里未保存的修改会丢失。',
   'fs.ok': '确定',
   'fs.create': '新建',

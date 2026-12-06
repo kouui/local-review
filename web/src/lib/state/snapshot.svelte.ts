@@ -183,6 +183,8 @@ export class SnapshotStore {
       const tree = await api.tree(this.rev);
       if (seq !== this.seq) return;
       this.tree = tree;
+      // What was just read is what is on disk: no "changed" until a later poll says otherwise.
+      this.diskTree = tree.version ?? null;
     } catch (e) {
       if (seq !== this.seq) return;
       this.tree = null;
@@ -214,6 +216,7 @@ export class SnapshotStore {
       const content = await api.file(path, this.readRev);
       if (seq !== this.fileSeq) return;
       this.content = content;
+      this.seen(content);
     } catch (e) {
       if (seq !== this.fileSeq) return;
       this.content = null;
@@ -249,6 +252,11 @@ export class SnapshotStore {
       return;
     }
     this.anchors = a;
+  }
+
+  /** Notes a file just read or saved as what is on disk (see fileChanged). */
+  private seen(c: FileContent) {
+    if (this.rev === '') this.diskFile = { path: c.path, hash: c.too_large ? `size:${c.size}` : c.hash };
   }
 
   private polls = 0;
@@ -311,6 +319,7 @@ export class SnapshotStore {
       if (this.selected === fc.path) {
         this.fileSeq++;
         this.content = fc;
+        this.seen(fc);
         void this.loadAnchors();
       }
       this.onCommentsMoved?.();

@@ -121,7 +121,7 @@
   function remove(item: Item) {
     const unsaved = snap.dirty && !!snap.editing && (snap.editing.path === item.path || snap.editing.path.startsWith(`${item.path}/`));
     dialog = {
-      title: t('fs.deleteTitle'), ok: t('fs.delete').replace(/…$/, ''), danger: true,
+      title: t('fs.deleteTitle'), ok: t('fs.deleteOk'), danger: true,
       message: t('fs.deleteConfirm', { path: item.path }) + (unsaved ? ` ${t('fs.deleteUnsaved')}` : ''),
       run: () => snap.remove(item.path),
     };
@@ -224,7 +224,7 @@
      title={node.path} data-path={node.path} draggable={snap.writable ? 'true' : undefined}
      onclick={(e) => { e.preventDefault(); void snap.open(node.path); }}>
     <span class="name" data-content>{node.name}</span>
-    {#if snap.dirty && snap.editing?.path === node.path}<span class="dirty" title={t('editor.unsaved')}>●</span>{/if}
+    {#if snap.writable && snap.dirty && snap.editing?.path === node.path}<span class="dirty" title={t('editor.unsaved')}>●</span>{/if}
   </a>
 {/snippet}
 

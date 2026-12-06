@@ -53,6 +53,8 @@ test('a new file is edited and saved with Ctrl+S, and the disk has what the edit
   await page.keyboard.press('Control+s');
   await expect(page.getByTestId('dirty')).toBeHidden();
   expect(disk(`${DIR}/notes/todo.md`)).toBe(typed);
+  // The page's own save isn't flagged as a change made on disk by someone else.
+  expect(await page.getByTestId('file-changed').count()).toBe(0);
 
   // Another edit, saved with the button; then Done shows the file as the viewer does.
   await text.press('Control+End');
@@ -95,7 +97,7 @@ test('a save that finds the file changed on disk asks: overwrite saves mine, rel
   await expect(dialog).toBeHidden();
   await expect(page.getByTestId('dirty')).toBeHidden();
   expect(disk(path)).toBe('mine\n');
-  await expect(page.getByTestId('file-changed')).toBeHidden();
+  expect(await page.getByTestId('file-changed').count()).toBe(0);
 
   // Reload: their text replaces mine in the editor, and the disk keeps theirs.
   await text.fill('mine again\n');

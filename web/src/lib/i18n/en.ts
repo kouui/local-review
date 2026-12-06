@@ -235,6 +235,7 @@ export const en: Dict = {
   'fs.pathHint': 'A path from the repository root; it may include folders, e.g. src/new.txt',
   'fs.deleteTitle': 'Delete',
   'fs.deleteConfirm': 'Move {path} to the trash? You can restore it from there.',
+  'fs.deleteOk': 'Delete',
   'fs.deleteUnsaved': 'The unsaved edits in the editor will be lost.',
   'fs.ok': 'OK',
   'fs.create': 'Create',
