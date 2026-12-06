@@ -15,7 +15,10 @@ export async function jumpToRef(app: App, r: Ref) {
   // look for the reference only in the view that load produces.
   await diff.settled();
   const f = diff.view?.files.find((x) => (r.side === 'old' ? x.old_path : x.new_path) === r.file);
-  if (!f || r.outdated || (r.branch && r.branch !== (diff.reviewBranch ?? meta.branch))) {
+  // Old-side lines belong to the revision the reference was made against, as in placeComments:
+  // the same line number in another old revision is other code.
+  const otherRev = r.side === 'old' && r.old_rev !== diff.view?.old_rev;
+  if (!f || r.outdated || otherRev || (r.branch && r.branch !== (diff.reviewBranch ?? meta.branch))) {
     ui.showBanner(r.outdated ? 'banner.refChanged' : 'banner.refNotInView', where);
     return;
   }
