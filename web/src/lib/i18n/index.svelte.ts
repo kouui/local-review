@@ -1,34 +1,80 @@
-// Interface language: Chinese (the default) or English, remembered in localStorage. Every string
-// the UI shows comes from these dictionaries; `t` reads the current language, so markup that
-// calls it updates when the language changes.
+// Interface language: Chinese, English or Japanese. Until the user picks one, it follows the
+// browser's languages (navigator.languages); a pick is remembered in localStorage (lr:lang) and
+// wins from then on. Every string the UI shows comes from these dictionaries; `t` reads the
+// current language, so markup that calls it updates when the language changes.
 import { getGlobal, setGlobal } from '../prefs';
 import { en } from './en';
+import { ja } from './ja';
 import { zh, type Dict, type Key } from './zh';
 
-export type Lang = 'zh' | 'en';
+export type Lang = 'zh' | 'en' | 'ja';
 export type { Key };
 
-export const dicts: Record<Lang, Dict> = { zh, en };
+/** The languages in the order the switcher shows them. */
+export const LANGS: readonly Lang[] = ['zh', 'en', 'ja'];
 
+export const dicts: Record<Lang, Dict> = { zh, en, ja };
+
+/** BCP 47 tags: for <html lang> and for dates and numbers. */
+const HTML_LANG: Record<Lang, string> = { zh: 'zh-CN', en: 'en', ja: 'ja' };
+const LOCALE: Record<Lang, string> = { zh: 'zh-CN', en: 'en-US', ja: 'ja-JP' };
+
+export function htmlLang(lang: Lang): string {
+  return HTML_LANG[lang];
+}
+
+// Holds the user's own pick only (an automatic choice is never stored). Older versions stored
+// 'zh' or 'en' here when the user clicked the switcher, so those still count as a pick.
 const LANG_KEY = 'lr:lang';
 
-function initial(): Lang {
+function isLang(v: unknown): v is Lang {
+  return typeof v === 'string' && (LANGS as readonly string[]).includes(v);
+}
+
+/**
+ * The language for the browser's preferred languages, most preferred first: the first one we
+ * have (ja*, zh* or en*) wins; English when there is none.
+ */
+export function fromBrowser(languages: readonly string[]): Lang {
+  for (const tag of languages) {
+    const primary = tag.toLowerCase().split(/[-_]/)[0];
+    if (isLang(primary)) return primary;
+  }
+  return 'en';
+}
+
+function browserLanguages(): readonly string[] {
+  if (typeof navigator === 'undefined') return [];
+  return navigator.languages?.length ? navigator.languages : [navigator.language ?? ''];
+}
+
+/** The user's remembered pick, if any. */
+export function chosen(): Lang | null {
   const saved = getGlobal(LANG_KEY);
-  return saved === 'en' || saved === 'zh' ? saved : 'zh';
+  return isLang(saved) ? saved : null;
 }
 
 class I18n {
-  lang = $state<Lang>(initial());
+  lang = $state<Lang>(chosen() ?? fromBrowser(browserLanguages()));
 
+  constructor() {
+    // Without a pick, follow the browser when its languages change.
+    if (typeof window !== 'undefined') {
+      window.addEventListener('languagechange', () => {
+        if (!chosen()) this.lang = fromBrowser(browserLanguages());
+      });
+    }
+  }
+
+  /** The user's pick: shown now and remembered over the browser's languages. */
   set(lang: Lang) {
     this.lang = lang;
     setGlobal(LANG_KEY, lang);
-    if (typeof document !== 'undefined') document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
   }
 
   /** BCP 47 locale for dates and numbers. */
   get locale() {
-    return this.lang === 'zh' ? 'zh-CN' : 'en-US';
+    return LOCALE[this.lang];
   }
 }
 
@@ -43,7 +89,7 @@ export type Params = Record<string, string | number>;
 export function format(lang: Lang, key: Key, params: Params = {}): string {
   const entry = dicts[lang][key] ?? key;
   const text = Array.isArray(entry) ? entry[params.n === 1 ? 0 : 1] : entry;
-  const locale = lang === 'zh' ? 'zh-CN' : 'en-US';
+  const locale = LOCALE[lang];
   return text.replace(/\{(\w+)\}/g, (m, name: string) => {
     const v = params[name];
     if (v === undefined) return m;
