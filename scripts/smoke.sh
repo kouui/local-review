@@ -187,9 +187,9 @@ expect "$out" "detached" "detach"
 out="$(local-review worktrees $portflag)"
 case "$out" in *tipcalc*) echo "$out" >&2; fail "worktree still served after detach" ;; esac
 
-# Each local-review command the README (README.md or README_cn.md) shows was run above, with
-# each long option the README gives it (in its comment too): checked against runs.log, what was
-# run, not this script's text.
+# Each local-review command a README (README.md, README_cn.md or README_jp.md) shows was run
+# above, with each long option the README gives it (in its comment too): checked against
+# runs.log, what was run, not this script's text.
 step "README coverage"
 while IFS= read -r use; do
   cmd="$(printf '%s' "$use" | cut -d' ' -f2)"
@@ -199,8 +199,8 @@ while IFS= read -r use; do
       END { exit !found }' "$work/runs.log" ||
       fail "\`local-review $cmd${flag:+ $flag}\` was never run (README: $use)"
   done
-done < <(grep -ohE 'local-review [a-z]+[^`]*' "$root/README.md" "$root/README_cn.md")
-echo "every local-review command and long option in README.md and README_cn.md was run"
+done < <(grep -ohE 'local-review [a-z]+[^`]*' "$root/README.md" "$root/README_cn.md" "$root/README_jp.md")
+echo "every local-review command and long option in README.md, README_cn.md and README_jp.md was run"
 
 echo
 echo "smoke: OK"

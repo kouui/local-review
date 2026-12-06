@@ -4,8 +4,9 @@
 #     interpreter by name (`git grep` for it finds nothing);
 #   - docs/ holds nothing stale: each file in it is named by a tracked file outside docs/ (the
 #     README, a test or a script), web/dist aside;
-#   - the README is short, and README_cn.md (the same for Chinese readers) is as short and has
-#     the same links (scripts/smoke.sh checks that it runs every command either shows);
+#   - the README is short, and README_cn.md and README_jp.md (the same for Chinese and Japanese
+#     readers) are as short, have the same links and link to each other under the title
+#     (scripts/smoke.sh checks that it runs every command any of them shows);
 #   - scripts/smoke.sh records each process it starts in the background for its cleanup to stop.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -28,18 +29,34 @@ done < <(git ls-files -- docs/)
 
 # The README stays short: at most half the length of the README it replaced (211 lines,
 # 22197 bytes), plus two lines for the language switcher under the title.
-for readme in README.md README_cn.md; do
+readmes=(README.md README_cn.md README_jp.md)
+for readme in "${readmes[@]}"; do
   lines=$(wc -l < "$readme") bytes=$(wc -c < "$readme")
   if [ "$lines" -gt 107 ] || [ "$bytes" -gt 11098 ]; then
     echo "check-repo: $readme has $lines lines, $bytes bytes; keep it to 107 lines and 11098 bytes" >&2; fail=1
   fi
 done
-# README_cn.md is README.md for Chinese readers: it links to the same images, docs and pages
-# (the language switchers aside).
-links() { grep -oE '\]\([^)]+\)' "$1" | grep -vE '^\]\(README(_cn)?\.md\)$' | sort -u; }
-if ! diff <(links README.md) <(links README_cn.md) >&2; then
-  echo "check-repo: README.md (<) and README_cn.md (>) link to different targets" >&2; fail=1
-fi
+# README_cn.md and README_jp.md are README.md for Chinese and Japanese readers: they link to
+# the same images, docs and pages (the language switchers aside).
+links() { grep -oE '\]\([^)]+\)' "$1" | grep -vE '^\]\(README(_cn|_jp)?\.md\)$' | sort -u; }
+for readme in README_cn.md README_jp.md; do
+  if ! diff <(links README.md) <(links "$readme") >&2; then
+    echo "check-repo: README.md (<) and $readme (>) link to different targets" >&2; fail=1
+  fi
+done
+# Each one's language switcher, the line under the title, names the three languages in the same
+# order and links to the other two.
+for readme in "${readmes[@]}"; do
+  want="[中文](README_cn.md) / [English](README.md) / [日本語](README_jp.md)"
+  case "$readme" in
+    README.md) want="${want/\[English\](README.md)/English}" ;;
+    README_cn.md) want="${want/\[中文\](README_cn.md)/中文}" ;;
+    README_jp.md) want="${want/\[日本語\](README_jp.md)/日本語}" ;;
+  esac
+  if [ "$(sed -n 3p "$readme")" != "$want" ]; then
+    echo "check-repo: line 3 of $readme should be the language switcher: $want" >&2; fail=1
+  fi
+done
 
 # Each process scripts/smoke.sh starts in the background is recorded in pids on the next line,
 # so that its cleanup stops it on every way out (a failed step exits through set -e).
