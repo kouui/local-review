@@ -5,6 +5,8 @@ package anchor
 // browser shows it (so text selected on the rendered page can be found in the source).
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"path"
 	"regexp"
@@ -30,9 +32,15 @@ func IsHTML(p string) bool {
 	return ext == ".html" || ext == ".htm"
 }
 
-// marker is the attribute the parser carries from each start tag to its element, so an element
-// knows where it starts in the source. It is removed again once the tree is built.
-const marker = "data-local-review-at"
+// newMarker names the attribute the parser carries from each start tag to its element, so an
+// element knows where it starts in the source; it is removed again once the tree is built. The
+// name is new for each parse, so a page can't have an attribute of that name itself (and make
+// an element start somewhere else, or nowhere).
+func newMarker() string {
+	var b [8]byte
+	rand.Read(b[:])
+	return "data-local-review-" + hex.EncodeToString(b[:])
+}
 
 // unshown elements hold text that a page doesn't show (or not as text of the page).
 var unshown = map[string]bool{"script": true, "style": true, "noscript": true, "template": true, "title": true,
@@ -71,6 +79,7 @@ func parsePage(src string) *page {
 	var toks []token
 	var marked strings.Builder
 	var text strings.Builder
+	marker := newMarker()
 	z := html.NewTokenizer(strings.NewReader(src))
 	off := 0
 	inUnshown, inTemplate := false, 0
@@ -131,11 +140,14 @@ func parsePage(src string) *page {
 				p.html = n
 			}
 			attrs := n.Attr[:0]
+			marked := false
 			for _, a := range n.Attr {
 				if a.Key == marker && a.Namespace == "" {
-					if k, err := strconv.Atoi(a.Val); err == nil && k < len(toks) {
+					// Ours comes first, and names a start tag.
+					if k, err := strconv.Atoi(a.Val); err == nil && !marked && k >= 0 && k < len(toks) && !toks[k].end {
 						start[n] = k
 					}
+					marked = true
 					continue
 				}
 				if a.Key == "id" && a.Namespace == "" {

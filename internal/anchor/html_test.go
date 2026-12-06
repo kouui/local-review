@@ -186,6 +186,23 @@ func TestElementsEndAsTheBrowserEndsThem(t *testing.T) {
 	}
 }
 
+// A page's own attributes can't pass for the marks the parse puts on its elements.
+func TestHostileAttributes(t *testing.T) {
+	src := "<body>\n<p data-local-review-at=\"-1\">a</p>\n<p data-local-review-at=\"99999999999999999999\">b</p>\n" +
+		"<p data-local-review-at=\"x\">c</p>\n<p data-local-review-at=\"0\" data-local-review-at=\"5\">d</p>\n" +
+		"<p data-local-review-at=\"1\">e</p>\n</body>\n"
+	for i, css := range []string{"body > p:nth-of-type(1)", "body > p:nth-of-type(2)", "body > p:nth-of-type(3)", "body > p:nth-of-type(4)", "body > p:nth-of-type(5)"} {
+		e := mustElement(t, src, css)
+		if want := string(rune('a' + i)); e.Text != want || e.Fallback == nil || e.Fallback.Exact != want {
+			t.Errorf("%s: %+v", css, e)
+		}
+		f, ok := Find(&Selector{Type: TypeHTMLElement, Element: e}, NewContent(src))
+		if !ok || f.Start != i+2 || f.End != i+2 {
+			t.Errorf("%s found at %+v %v", css, f, ok)
+		}
+	}
+}
+
 func TestPageText(t *testing.T) {
 	src := "<p>Fish &amp; chips\r\n<b>to go</b></p><script>var x = '<b>';</script><p>caf&eacute; &copy;2026 &nope; a&b</p>" +
 		"<p>&copy2026 x &#169 y &#128 &notit; &ampamp &#59;</p>"
