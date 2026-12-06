@@ -118,11 +118,41 @@ func TestElementSpansTheSource(t *testing.T) {
 		"body > ul":                     "<ul>\n<li>one\n<li>two\n</ul>",
 		"body > p > br":                 "<br>",
 		"body > div":                    "<div>x</div>",
+		"body > p":                      "<p>a<br>b\n",
 		"body":                          src,
 	} {
 		n := p.query(css)
 		if n == nil {
 			t.Fatalf("%s: not found", css)
+		}
+		if s := p.at[n]; src[s.from:s.to] != want {
+			t.Errorf("%s: %q, want %q", css, src[s.from:s.to], want)
+		}
+	}
+}
+
+// Elements whose end tag is left out end where a browser ends them, not where a same-named end
+// tag is, or at the end of the file.
+func TestElementsEndAsTheBrowserEndsThem(t *testing.T) {
+	src := "<p>A\n<div>B</div></p>\n<dl><dt>term<dd>def</dl>\n<table><tr><td>1<td>2<tr><td>3</table>\n" +
+		"<select><option>a<optgroup label=g><option>b</select>\n<p>x<ul><li>y</ul>"
+	p := parsePage(src)
+	for css, want := range map[string]string{
+		"body > p:nth-of-type(1)": "<p>A\n",
+		"body > div":              "<div>B</div>",
+		"body > dl > dt":          "<dt>term",
+		"body > dl > dd":          "<dd>def",
+		"body > table > tbody > tr:nth-of-type(1) > td:nth-of-type(1)": "<td>1",
+		"body > table > tbody > tr:nth-of-type(1)":                     "<tr><td>1<td>2",
+		"body > table > tbody > tr:nth-of-type(2)":                     "<tr><td>3",
+		"body > select > option":                                       "<option>a",
+		"body > p:nth-of-type(3)":                                      "<p>x",
+		"body > ul > li":                                               "<li>y",
+	} {
+		n := p.query(css)
+		if n == nil {
+			t.Errorf("%s: not found", css)
+			continue
 		}
 		if s := p.at[n]; src[s.from:s.to] != want {
 			t.Errorf("%s: %q, want %q", css, src[s.from:s.to], want)

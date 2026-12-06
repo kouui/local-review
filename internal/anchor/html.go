@@ -41,11 +41,6 @@ var unshown = map[string]bool{"script": true, "style": true, "noscript": true, "
 var voids = map[string]bool{"area": true, "base": true, "br": true, "col": true, "embed": true, "hr": true, "img": true,
 	"input": true, "link": true, "meta": true, "source": true, "track": true, "wbr": true}
 
-// closedBySibling are elements whose end tag may be left out: the next one of the same name ends
-// them.
-var closedBySibling = map[string]bool{"li": true, "dt": true, "dd": true, "p": true, "option": true, "tr": true,
-	"td": true, "th": true}
-
 // span is a range of source bytes [from, to).
 type span struct{ from, to int }
 
@@ -120,15 +115,16 @@ func parsePage(src string) *page {
 		marked.Write(raw)
 	}
 	p.text = text.String()
-	ends := endsOf(toks, len(src))
 
 	root, err := html.Parse(strings.NewReader(marked.String()))
 	if err != nil {
 		return p
 	}
-	var walk func(n *html.Node) span
-	walk = func(n *html.Node) span {
-		s := span{-1, -1}
+	// Each element's start tag (the parser copies a formatting element's attributes to the
+	// copies it makes, so a tag can start more than one element).
+	start := map[*html.Node]int{}
+	var marks func(n *html.Node)
+	marks = func(n *html.Node) {
 		if n.Type == html.ElementNode {
 			p.order = append(p.order, n)
 			if n.Data == "html" && p.html == nil {
@@ -138,7 +134,7 @@ func parsePage(src string) *page {
 			for _, a := range n.Attr {
 				if a.Key == marker && a.Namespace == "" {
 					if k, err := strconv.Atoi(a.Val); err == nil && k < len(toks) {
-						s = span{toks[k].from, ends[k]}
+						start[n] = k
 					}
 					continue
 				}
@@ -148,6 +144,19 @@ func parsePage(src string) *page {
 				attrs = append(attrs, a)
 			}
 			n.Attr = attrs
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			marks(c)
+		}
+	}
+	marks(root)
+	ends := p.endsOf(toks, start)
+
+	var walk func(n *html.Node) span
+	walk = func(n *html.Node) span {
+		s := span{-1, -1}
+		if k, ok := start[n]; ok {
+			s = span{toks[k].from, ends[n]}
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
 			cs := walk(c)
@@ -168,10 +177,12 @@ func parsePage(src string) *page {
 	return p
 }
 
-// endsOf works out where each start tag's element ends in the source: after its end tag, or where
-// an enclosing element (or a next sibling, for elements like li and p) ends it without one.
-func endsOf(toks []token, size int) []int {
-	ends := make([]int, len(toks))
+// endsOf works out where each element ends in the source. An element ends after its end tag,
+// or where an enclosing element's end tag ends it; and wherever its end tag is, it ends before
+// the next element the parser didn't put in it: a block ends a <p>, the next <li> or <td> ends
+// one, and so on, as HTML's rules for end tags left out have it.
+func (p *page) endsOf(toks []token, start map[*html.Node]int) map[*html.Node]int {
+	byTag := make([]int, len(toks))
 	var open []int
 	for k, t := range toks {
 		switch {
@@ -181,26 +192,53 @@ func endsOf(toks []token, size int) []int {
 					continue
 				}
 				for _, j := range open[i+1:] {
-					ends[j] = t.from
+					byTag[j] = t.from
 				}
-				ends[open[i]] = t.to
+				byTag[open[i]] = t.to
 				open = open[:i]
 				break
 			}
 		case t.start:
-			if top := len(open) - 1; top >= 0 && closedBySibling[t.name] && toks[open[top]].name == t.name {
-				ends[open[top]] = t.from
-				open = open[:top]
-			}
 			open = append(open, k)
 		default:
-			ends[k] = t.to
+			byTag[k] = t.to
 		}
 	}
 	for _, j := range open {
-		ends[j] = size
+		byTag[j] = len(p.src)
+	}
+
+	// The elements in source order, each with its start tag's offset.
+	els := make([]*html.Node, 0, len(start))
+	for _, n := range p.order {
+		if _, ok := start[n]; ok {
+			els = append(els, n)
+		}
+	}
+	sort.SliceStable(els, func(i, j int) bool { return toks[start[els[i]]].from < toks[start[els[j]]].from })
+	ends := map[*html.Node]int{}
+	for i, n := range els {
+		from := toks[start[n]].from
+		end := byTag[start[n]]
+		for _, m := range els[i+1:] {
+			if at := toks[start[m]].from; at > from && !inside(m, n) {
+				end = min(end, at)
+				break
+			}
+		}
+		ends[n] = end
 	}
 	return ends
+}
+
+// inside reports whether m is n or in it.
+func inside(m, n *html.Node) bool {
+	for ; m != nil; m = m.Parent {
+		if m == n {
+			return true
+		}
+	}
+	return false
 }
 
 // addText appends a text token's characters, as the page shows them, to the page's text: with
