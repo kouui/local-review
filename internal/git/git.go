@@ -286,3 +286,45 @@ func (r *Repo) Ignored(path string) bool {
 	_, _, err := run(r.Root, nil, "check-ignore", "-q", "--", path)
 	return err == nil
 }
+
+// UntrackedDirs lists the directories git shows as untracked as a whole (git ls-files -o
+// --directory --exclude-standard), without their trailing slash: new directories, empty ones
+// among them, which WorkingFiles can't show as it lists files only.
+func (r *Repo) UntrackedDirs() ([]string, error) {
+	out, err := r.runBytes("ls-files", "-z", "--others", "--directory", "--exclude-standard")
+	if err != nil {
+		return nil, err
+	}
+	dirs := []string{}
+	for _, name := range splitZ(out) {
+		if strings.HasSuffix(name, "/") {
+			dirs = append(dirs, strings.TrimSuffix(name, "/"))
+		}
+	}
+	sort.Strings(dirs)
+	return dirs, nil
+}
+
+// IgnoredOf is which of paths git ignores (git check-ignore --stdin), in one run.
+func (r *Repo) IgnoredOf(paths []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(paths) == 0 {
+		return out, nil
+	}
+	cmd := exec.Command("git", "-c", "core.quotePath=false", "check-ignore", "-z", "--stdin")
+	cmd.Dir = r.Root
+	cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		// Exit status 1 is "none of them is ignored".
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+			return nil, fmt.Errorf("git check-ignore failed: %s", textutil.Strip(textutil.DecodeUTF8(stderr.Bytes())))
+		}
+	}
+	for _, p := range splitZ(stdout.Bytes()) {
+		out[p] = true
+	}
+	return out, nil
+}

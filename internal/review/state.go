@@ -181,6 +181,9 @@ func (s *Store) LockPath() string      { return filepath.Join(s.Dir, "state.lock
 func (s *Store) HeartbeatPath() string { return filepath.Join(s.Dir, "watch.heartbeat") }
 func (s *Store) ArchivePath() string   { return filepath.Join(s.Dir, "archive.json") }
 
+// TrashDir is where deleted files wait to be restored (see files.go), until clean empties it.
+func (s *Store) TrashDir() string { return filepath.Join(s.Dir, "trash") }
+
 // BackupPath is where the first write after a migration keeps the state as it was.
 func (s *Store) BackupPath() string { return filepath.Join(s.Dir, "state.v1.bak.json") }
 
@@ -239,12 +242,20 @@ func writeAtomic(path string, data []byte) error {
 }
 
 // Read runs fn on the state under a shared lock.
-func (s *Store) Read(fn func(*State) error) error { return s.txn(false, fn) }
+func (s *Store) Read(fn func(*State) error) error {
+	return s.txn(false, func(st *State) (bool, error) { return false, fn(st) })
+}
 
 // Update runs fn on the state under an exclusive lock and saves it unless fn fails.
-func (s *Store) Update(fn func(*State) error) error { return s.txn(true, fn) }
+func (s *Store) Update(fn func(*State) error) error {
+	return s.txn(true, func(st *State) (bool, error) { return true, fn(st) })
+}
 
-func (s *Store) txn(write bool, fn func(*State) error) error {
+// Modify is Update for a change that may leave the state as it was (a file saved with no
+// comment on it): the state is saved only when fn reports it changed it.
+func (s *Store) Modify(fn func(*State) (changed bool, err error)) error { return s.txn(true, fn) }
+
+func (s *Store) txn(write bool, fn func(*State) (bool, error)) error {
 	unlock, err := lockFile(s.LockPath(), write)
 	if err != nil {
 		return err
@@ -254,10 +265,11 @@ func (s *Store) txn(write bool, fn func(*State) error) error {
 	if err != nil {
 		return err
 	}
-	if err := fn(st); err != nil {
+	changed, err := fn(st)
+	if err != nil {
 		return err
 	}
-	if !write {
+	if !write || !changed {
 		return nil
 	}
 	if from == 1 {
