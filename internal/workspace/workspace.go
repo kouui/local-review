@@ -4,6 +4,7 @@ package workspace
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,15 +40,28 @@ type gitWorkspace struct{ repo *git.Repo }
 func (w *gitWorkspace) Root() string   { return w.repo.Root }
 func (w *gitWorkspace) Git() *git.Repo { return w.repo }
 
+// ReadFile opens the file through an os.Root, so a symlink inside the worktree that points
+// outside it (to ~/.ssh/id_rsa, say) is refused rather than followed; links that stay inside
+// the worktree still work.
 func (w *gitWorkspace) ReadFile(rel string) ([]byte, error) {
-	full, err := Resolve(w.repo.Root, rel)
+	if _, err := Resolve(w.repo.Root, rel); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(w.repo.Root)
 	if err != nil {
 		return nil, err
 	}
-	return os.ReadFile(full)
+	defer root.Close()
+	f, err := root.Open(filepath.FromSlash(rel))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(f)
 }
 
 // Resolve joins a relative path to root, refusing absolute paths and ones that climb out of it.
+// The check is lexical only: it does not see symlinks, so reads go through ReadFile.
 func Resolve(root, rel string) (string, error) {
 	if rel == "" || filepath.IsAbs(rel) || strings.HasPrefix(rel, "/") {
 		return "", ErrOutside
