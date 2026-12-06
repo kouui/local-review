@@ -13,6 +13,8 @@ export interface PageText {
 export interface Mark {
   id: string;
   n: number;
+  /** What its badge (a button that shows its card) says to screen readers. */
+  label: string;
   draft: boolean;
   css?: string;
   text?: PageText;

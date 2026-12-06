@@ -202,13 +202,14 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
       .picked.text { border-width: 0; background: rgba(9, 105, 218, .25); border-radius: 0; }
       .flash { animation: flash .5s ease-in-out 3; }
       @keyframes flash { 50% { background: rgba(255, 140, 0, .55); border-color: #ff8c00; } }
-      .badge { pointer-events: auto; cursor: pointer; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px;
-               background: #d4a72c; color: #fff; font: 600 11px/20px system-ui, sans-serif; text-align: center;
-               transform: translate(-60%, -60%); box-shadow: 0 1px 3px rgba(0, 0, 0, .3); }
-      .badge.draft { background: #8250df; }
       button { position: absolute; pointer-events: auto; font: 500 12px/1 system-ui, sans-serif; padding: 6px 10px;
                border-radius: 6px; border: none; background: #0969da; color: #fff; cursor: pointer;
                box-shadow: 0 2px 6px rgba(0, 0, 0, .3); }
+      button.badge { min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: #d4a72c;
+               font: 600 11px/20px system-ui, sans-serif; text-align: center; transform: translate(-60%, -60%);
+               box-shadow: 0 1px 3px rgba(0, 0, 0, .3); }
+      button.badge.draft { background: #8250df; }
+      button:focus-visible { outline: 2px solid #0969da; outline-offset: 2px; }
     </style><section></section>`;
     document.documentElement.appendChild(layerHost);
     layer = root.querySelector('section')!;
@@ -239,6 +240,8 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
   /** Draws the marks, the pick and the hovered element; returns the marks not on the page. */
   function draw(): string[] {
     const l = ensureLayer();
+    // The badges are drawn anew: the one the keyboard is on keeps the focus.
+    const focused = ((l.getRootNode() as ShadowRoot).activeElement as HTMLElement | null)?.dataset.badge;
     l.replaceChildren();
     const missing: string[] = [];
     for (const m of marks) {
@@ -249,9 +252,17 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
       }
       const cls = `mark${m.css ? '' : ' text'}${m.draft ? ' draft' : ''}`;
       for (const r of rects) box(cls, r, { 'data-mark': m.id });
-      const b = box(`badge${m.draft ? ' draft' : ''}`, new DOMRect(rects[0].right, rects[0].top, 0, 0), { 'data-badge': m.id });
+      // A native button: it takes the keyboard's focus, Enter and Space, and has a name.
+      const b = document.createElement('button');
+      b.className = `badge${m.draft ? ' draft' : ''}`;
+      b.dataset.badge = m.id;
       b.textContent = String(m.n);
-      b.style.width = b.style.height = '';
+      b.setAttribute('aria-label', m.label);
+      b.title = m.label;
+      b.style.left = `${rects[0].right + scrollX}px`;
+      b.style.top = `${rects[0].top + scrollY}px`;
+      l.appendChild(b);
+      if (m.id === focused) b.focus({ preventScroll: true });
       b.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();

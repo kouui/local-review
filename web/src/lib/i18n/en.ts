@@ -217,6 +217,7 @@ export const en: Dict = {
   'preview.elsewhere': "The preview has left this file ({path}); comments aren't drawn on that page.",
   'preview.noFile': '{path} is not a file of this tree.',
   'preview.show': 'Show comment {n} on the page',
+  'preview.badge': 'Comment {n}: show its card',
   'preview.unavailable': 'The preview server is not available.',
   'preview.frameTitle': 'Rendered preview of {path}',
 };

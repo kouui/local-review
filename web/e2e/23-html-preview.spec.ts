@@ -151,6 +151,12 @@ test('the page renders with its CSS, image and script, and takes element comment
   await expect(mark(frame, id)).toHaveClass(/flash/);
   await frame.locator(`local-review-layer [data-badge="${id}"]`).click();
   await expect(card(page, id)).toHaveClass(/flash/);
+  // The badge is a button with a name, for the keyboard and screen readers.
+  await expect(card(page, id)).not.toHaveClass(/flash/);
+  const badge = frame.getByRole('button', { name: '评论 1：显示它的卡片' });
+  await badge.focus();
+  await badge.press('Enter');
+  await expect(card(page, id)).toHaveClass(/flash/);
   // The card's number is a button, for the keyboard.
   await expect(mark(frame, id)).not.toHaveClass(/flash/);
   const show = card(page, id).getByRole('button', { name: '在页面上显示评论 1' });

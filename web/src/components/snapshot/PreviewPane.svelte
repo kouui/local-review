@@ -36,7 +36,7 @@
   const src = $derived(root && root + path.split('/').map(encodeURIComponent).join('/'));
 
   const marks = $derived(items.flatMap(({ c, at }, k): Mark[] => {
-    const m = { id: c.id, n: k + 1, draft: c.status === 'draft' };
+    const m = { id: c.id, n: k + 1, label: t('preview.badge', { n: k + 1 }), draft: c.status === 'draft' };
     if (at.element) return [{ ...m, css: at.element }];
     if (at.text) return [{ ...m, text: { exact: at.text.exact, prefix: at.text.prefix, suffix: at.text.suffix } }];
     return [];

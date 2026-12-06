@@ -217,6 +217,7 @@ export const zh = {
   'preview.elsewhere': '预览已离开这个文件（{path}），页面上不显示评论。',
   'preview.noFile': '{path} 不是这个版本里的文件。',
   'preview.show': '在页面上显示评论 {n}',
+  'preview.badge': '评论 {n}：显示它的卡片',
   'preview.unavailable': '预览服务器不可用。',
   'preview.frameTitle': '{path} 的渲染预览',
 } satisfies Record<string, string | [string, string]>;
