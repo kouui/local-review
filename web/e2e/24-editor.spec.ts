@@ -1,0 +1,163 @@
+// The plain-text editor of the Snapshot view's working tree: a file made from the tree's menu,
+// edited and saved with Ctrl+S (the disk has what the editor had); a save that finds the file
+// changed on disk asks whether to reload or overwrite; files that change on disk while shown are
+// flagged, and so is the tree when files come and go.
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import { env, open, openFile, snapshotView, TRASH } from './helpers';
+
+const DIR = 'p4edit';
+const disk = (p: string) => readFileSync(join(env.repo, p), 'utf8');
+
+test.beforeAll(() => {
+  mkdirSync(join(env.repo, DIR), { recursive: true });
+  writeFileSync(join(env.repo, DIR, 'conflict.txt'), 'line one\nline two\n');
+  writeFileSync(join(env.repo, DIR, 'crlf.txt'), 'first\r\nsecond\r\n');
+});
+
+test.afterAll(() => {
+  rmSync(join(env.repo, DIR), { recursive: true, force: true });
+  rmSync(join(env.repo, TRASH), { recursive: true, force: true });
+});
+
+async function edit(page: Page, path: string) {
+  await openFile(page, path);
+  await page.getByTestId('snap-file').locator('[data-act="edit"]').click();
+  await expect(page.getByTestId('editor')).toBeVisible();
+}
+
+test('a new file is edited and saved with Ctrl+S, and the disk has what the editor had', async ({ page }) => {
+  await open(page);
+  await snapshotView(page);
+  // From the menu of a folder: the new file's path starts in it.
+  await page.locator(`aside [data-path="${DIR}/conflict.txt"]`).click({ button: 'right' });
+  await page.getByTestId('fs-menu').locator('[data-act="new-file"]').click();
+  const input = page.getByTestId('fs-dialog').locator('input');
+  await expect(input).toHaveValue(`${DIR}/`);
+  await input.press('End');
+  await input.pressSequentially('notes/todo.md');
+  await input.press('Enter');
+  await expect(page.getByTestId('fs-dialog')).toBeHidden();
+  await expect(page.locator(`aside [data-path="${DIR}/notes/todo.md"]`)).toBeVisible();
+  expect(disk(`${DIR}/notes/todo.md`)).toBe('');
+
+  // It opens in the editor; edits are marked unsaved until Ctrl+S.
+  const text = page.getByTestId('editor-text');
+  await expect(text).toBeFocused();
+  const typed = '# Todo\n\n- write the tests\n- 中文也可以\n';
+  await text.fill(typed);
+  await expect(page.getByTestId('dirty')).toBeVisible();
+  await expect(page.locator(`aside [data-path="${DIR}/notes/todo.md"] .dirty`)).toBeVisible();
+  await expect(page.getByTestId('editor').locator('.gutter')).toHaveText(/^1\n2\n3\n4\n5$/);
+  await page.keyboard.press('Control+s');
+  await expect(page.getByTestId('dirty')).toBeHidden();
+  expect(disk(`${DIR}/notes/todo.md`)).toBe(typed);
+
+  // Another edit, saved with the button; then Done shows the file as the viewer does.
+  await text.press('Control+End');
+  await text.pressSequentially('- ship it\n');
+  await page.locator('[data-act="save"]').click();
+  await expect(page.getByTestId('dirty')).toBeHidden();
+  expect(disk(`${DIR}/notes/todo.md`)).toBe(`${typed}- ship it\n`);
+  await page.locator('[data-act="stop-edit"]').click();
+  await expect(page.getByTestId('viewer')).toContainText('ship it');
+});
+
+test('a file with CRLF line endings keeps them when saved', async ({ page }) => {
+  await open(page);
+  await snapshotView(page);
+  await edit(page, `${DIR}/crlf.txt`);
+  const text = page.getByTestId('editor-text');
+  await expect(text).toHaveValue('first\nsecond\n');
+  await text.fill('first\nsecond\nthird\n');
+  await page.keyboard.press('Control+s');
+  await expect(page.getByTestId('dirty')).toBeHidden();
+  expect(disk(`${DIR}/crlf.txt`)).toBe('first\r\nsecond\r\nthird\r\n');
+});
+
+test('a save that finds the file changed on disk asks: overwrite saves mine, reload takes theirs', async ({ page }) => {
+  const path = `${DIR}/conflict.txt`;
+  await open(page);
+  await snapshotView(page);
+  await edit(page, path);
+  const text = page.getByTestId('editor-text');
+  const dialog = page.getByTestId('conflict-dialog');
+
+  // Overwrite: my text lands on disk.
+  await text.fill('mine\n');
+  writeFileSync(join(env.repo, path), 'theirs\n');
+  await expect(page.getByTestId('file-changed')).toBeVisible(); // the poll noticed
+  await page.keyboard.press('Control+s');
+  await expect(dialog).toBeVisible();
+  expect(disk(path)).toBe('theirs\n');
+  await dialog.locator('[data-act="conflict-overwrite"]').click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByTestId('dirty')).toBeHidden();
+  expect(disk(path)).toBe('mine\n');
+  await expect(page.getByTestId('file-changed')).toBeHidden();
+
+  // Reload: their text replaces mine in the editor, and the disk keeps theirs.
+  await text.fill('mine again\n');
+  writeFileSync(join(env.repo, path), 'theirs again\n');
+  await page.keyboard.press('Control+s');
+  await expect(dialog).toBeVisible();
+  await dialog.locator('[data-act="conflict-reload"]').click();
+  await expect(dialog).toBeHidden();
+  await expect(text).toHaveValue('theirs again\n');
+  await expect(page.getByTestId('dirty')).toBeHidden();
+  expect(disk(path)).toBe('theirs again\n');
+
+  // The editor now holds what is on disk: the next save goes through.
+  await text.fill('settled\n');
+  await page.keyboard.press('Control+s');
+  await expect(page.getByTestId('dirty')).toBeHidden();
+  expect(disk(path)).toBe('settled\n');
+});
+
+test('leaving the page with unsaved edits asks first', async ({ page }) => {
+  await open(page);
+  await snapshotView(page);
+  await edit(page, `${DIR}/conflict.txt`);
+  // What the browser does before leaving: a cancelled beforeunload makes it ask.
+  const leaving = () => page.evaluate(() => {
+    const e = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(e);
+    return e.defaultPrevented;
+  });
+  expect(await leaving()).toBe(false);
+  await page.getByTestId('editor-text').pressSequentially('unsaved');
+  await expect(page.getByTestId('dirty')).toBeVisible();
+  expect(await leaving()).toBe(true);
+  // Discarding the edits (Done, confirmed) lets the page go without asking.
+  page.once('dialog', (d) => void d.accept());
+  await page.locator('[data-act="stop-edit"]').click();
+  await expect(page.getByTestId('editor')).toBeHidden();
+  expect(await leaving()).toBe(false);
+  expect(disk(`${DIR}/conflict.txt`)).toBe('settled\n');
+});
+
+test('a file or the tree changing on disk is flagged, and reloading shows it', async ({ page }) => {
+  const path = `${DIR}/conflict.txt`;
+  writeFileSync(join(env.repo, path), 'before\n');
+  await open(page);
+  await snapshotView(page);
+  await openFile(page, path);
+  await expect(page.getByTestId('viewer')).toContainText('before');
+  await expect(page.getByTestId('file-changed')).toBeHidden();
+  await expect(page.getByTestId('tree-changed')).toBeHidden();
+
+  writeFileSync(join(env.repo, path), 'after\n');
+  await expect(page.getByTestId('file-changed')).toBeVisible();
+  await page.getByTestId('file-changed').locator('[data-act="reload"]').click();
+  await expect(page.getByTestId('viewer')).toContainText('after');
+  await expect(page.getByTestId('file-changed')).toBeHidden();
+
+  writeFileSync(join(env.repo, DIR, 'agent-made.txt'), 'new\n');
+  await expect(page.getByTestId('tree-changed')).toBeVisible();
+  await expect(page.locator(`aside [data-path="${DIR}/agent-made.txt"]`)).toHaveCount(0);
+  await page.getByTestId('tree-changed').getByRole('button').click();
+  await expect(page.locator(`aside [data-path="${DIR}/agent-made.txt"]`)).toBeVisible();
+  await expect(page.getByTestId('tree-changed')).toBeHidden();
+  expect(existsSync(join(env.repo, TRASH))).toBe(false);
+});

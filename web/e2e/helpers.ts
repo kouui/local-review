@@ -55,3 +55,27 @@ export const BUILD = 'build.gradle.kts';
 export function file(page: Page, path: string) {
   return page.locator(`section.file[data-path="${path}"]`);
 }
+
+/** Shows the Snapshot view of the working tree. */
+export async function snapshotView(page: Page) {
+  await page.getByRole('button', { name: '快照', exact: true }).click();
+  await expect(page.getByTestId('snap-meta')).toContainText('可编辑');
+}
+
+/** Opens a file of the snapshot's tree. */
+export async function openFile(page: Page, path: string) {
+  await page.locator(`aside [data-path="${path}"]`).click();
+  await expect(page.getByTestId('snap-file')).toHaveAttribute('data-path', path);
+}
+
+/** The trash of the example repo's review state, which file operations' specs must leave empty. */
+export const TRASH = '.git/local-review/trash';
+
+/** Drops the comments a spec made: deletes the drafts, resolves the rest. */
+export async function dropComments(ids: string[]) {
+  const { comments } = await api<{ comments: { id: string; status: string }[] }>('/api/comments');
+  for (const c of comments.filter((x) => ids.includes(x.id))) {
+    if (c.status === 'draft') await api(`/api/comments/${c.id}/delete`, {});
+    else if (c.status !== 'resolved') await api(`/api/comments/${c.id}/status`, { status: 'resolved' });
+  }
+}
