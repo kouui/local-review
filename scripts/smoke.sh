@@ -12,7 +12,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/local-review-smoke.XXXXXX")"
 pids=()
 cleanup() {
-  for p in "${pids[@]}"; do kill -INT "$p" 2>/dev/null && wait "$p" 2>/dev/null || true; done
+  for p in ${pids[@]+"${pids[@]}"}; do kill -INT "$p" 2>/dev/null && wait "$p" 2>/dev/null || true; done
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -41,7 +41,10 @@ if PATH="$work/path" command -v node >/dev/null; then fail "node still on PATH";
 export LOCAL_REVIEW_HOME="$work/home"
 port="${SMOKE_PORT:-}"
 url="http://127.0.0.1:${port:-7400}"
-portflag=(${port:+--port "$port"})
+case "$port" in *[!0-9]*) fail "SMOKE_PORT is not a port number: $port" ;; esac
+# Used unquoted, a string rather than an array: this script runs on bash 3.2 (macOS), where under
+# set -u an empty array is unbound (hence also ${pids[@]+...} in cleanup).
+portflag="${port:+--port $port}"
 # local-review ARGS...: the copied binary, PATH reduced to git, in the current directory (in the
 # background, through exec, so that the signal of cleanup reaches the binary itself).
 local-review() { PATH="$work/path" "$work/bin/local-review" "$@"; }
@@ -57,7 +60,7 @@ step "docs/example/make-example.sh"
 cd "$work/tipcalc"
 
 step "local-review serve --base main"
-(PATH="$work/path" exec "$work/bin/local-review" serve --no-open --base main "${portflag[@]}") > "$work/serve.log" 2>&1 &
+(PATH="$work/path" exec "$work/bin/local-review" serve --no-open --base main $portflag) > "$work/serve.log" 2>&1 &
 pids+=($!)
 for _ in $(seq 50); do
   get /api/worktrees >/dev/null 2>&1 && break
@@ -75,7 +78,7 @@ for asset in $(printf '%s' "$ui" | grep -o '/assets/[A-Za-z0-9._-]*' | sort -u) 
 done
 expect "$(get /w/tipcalc/api/meta)" "\"root\":\"$(pwd -P)\"" "/api/meta"
 expect "$(get /w/tipcalc/api/diff)" '"path":"src/main/kotlin/tips/Split.kt"' "/api/diff"
-out="$(local-review worktrees "${portflag[@]}")"
+out="$(local-review worktrees $portflag)"
 echo "$out"
 expect "$out" "tipcalc  feature/split-bill" "worktrees"
 
@@ -148,7 +151,7 @@ post /api/chat '{"body":"Thanks!"}' >/dev/null
 for _ in $(seq 100); do kill -0 "$once" 2>/dev/null || break; sleep 0.1; done
 kill -0 "$once" 2>/dev/null && fail "watch --once did not exit after an event"
 # It has exited: cleanup no longer needs to stop it (and must not signal its pid once reaped).
-unset 'pids[-1]'
+unset "pids[$(( ${#pids[@]} - 1 ))]"
 wait "$once" || fail "watch --once failed"
 expect "$(cat "$work/once.log")" "reviewer sent 1 chat message(s)" "watch --once"
 cat "$work/once.log"
@@ -158,21 +161,21 @@ post "/api/comments/$line/status" '{"status":"resolved"}' >/dev/null
 out="$(local-review clean --dry-run)"
 echo "$out"
 [ -f .git/local-review/state.json ] || fail "clean --dry-run changed the state"
-out="$(local-review clean "${portflag[@]}")"
+out="$(local-review clean $portflag)"
 echo "$out"
 expect "$out" "Stopped serving this worktree's review" "clean detaches the worktree"
 [ -f .git/local-review/archive.json ] || fail "clean archived nothing"
 expect "$(cat .git/local-review/archive.json)" "$line" "clean archives the resolved thread"
 expect "$(local-review list --all)" "## $file · replied ·" "clean keeps unresolved threads"
-out="$(local-review worktrees "${portflag[@]}")"
+out="$(local-review worktrees $portflag)"
 case "$out" in *tipcalc*) echo "$out" >&2; fail "worktree still served after clean" ;; esac
 # A draft (the reviewer's comment not yet submitted) makes clean --all ask for --force.
-local-review serve --no-open --base main "${portflag[@]}"
+local-review serve --no-open --base main $portflag
 post /api/comments '{"target":{"path":"build.gradle.kts"},"selector":{"type":"file"},"body":"Still a draft"}' >/dev/null
-if out="$(local-review clean --all "${portflag[@]}" 2>&1)"; then echo "$out" >&2; fail "clean --all discarded a draft without --force"; fi
+if out="$(local-review clean --all $portflag 2>&1)"; then echo "$out" >&2; fail "clean --all discarded a draft without --force"; fi
 echo "$out"
 expect "$out" "pass --force" "clean --all with a draft"
-local-review clean --all --force "${portflag[@]}"
+local-review clean --all --force $portflag
 expect "$(local-review list --all)" "No open review comments." "clean --all --force discards the rest"
 
 # Each local-review command the README shows was run above, with each long option the README
