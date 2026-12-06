@@ -37,6 +37,9 @@ Not compared, because the Go version deliberately differs (see the commit messag
 - key order inside objects (JSON is compared parsed; `list --json`/`chat --json` are checked to be
   indented the same way)
 - methods other than GET and POST: both answer 501, Python with an HTML error page
+- /api/tree, /api/file, /api/revs and /api/diff?mode=compare: new in the Go version, which the
+  web/ UI needs for snapshot and compare views; the Python version doesn't have them
+(Both serve the same built UI, web/dist, so the page and its /assets/ files are compared.)
 """
 
 TS = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?\+00:00")
@@ -244,8 +247,8 @@ def sequence(run, base_sha):
     # ---------------------------------------------------------------- read-only routes
     st("worktrees", lambda s: s.http("GET", "/api/worktrees"))
     st("root redirect", lambda s: s.http("GET", "/"))
-    for path in ["/w/tipcalc/", "/w/tipcalc", "/vendor/highlight.min.js", "/vendor/hljs-theme.css",
-                 "/vendor/README", "/vendor/nope.js", "/w/tipcalc/vendor/hljs-dart.min.js",
+    for path in ["/w/tipcalc/", "/w/tipcalc", "/assets/app.js", "/assets/index.css", "/assets/nope.js", "/assets/",
+                 "/assets", "/w/tipcalc/assets/app.js", "/vendor/highlight.min.js",
                  "/api/meta", "/w/tipcalc/api/meta", "/api/nope", "/w/nope/api/meta", "/w/tipcalc/api/worktrees",
                  "/api/version", "/api/comments", "/api/commits", "/api/commits?base=main", "/api/commits?base=bogus"]:
         st(f"GET {path}", lambda s, p=path: s.http("GET", p))
@@ -438,7 +441,7 @@ def sequence(run, base_sha):
     st("CLI detach wt (last)", lambda s: s.cli("detach", "--port", str(s.port), cwd=s.wt))
     st("root with no worktrees", lambda s: s.http("GET", "/"))
     st("meta with no worktrees", lambda s: s.http("GET", "/api/meta"))
-    st("vendor with no worktrees", lambda s: s.http("GET", "/vendor/hljs-theme.css"))
+    st("assets with no worktrees", lambda s: s.http("GET", "/assets/index.css"))
 
 
 def main():

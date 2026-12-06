@@ -217,19 +217,31 @@ func TestDiffAndRevisionValidation(t *testing.T) {
 	}
 }
 
-func TestVendorAndUnknownRoutes(t *testing.T) {
+func TestUIAndAssets(t *testing.T) {
 	e := start(t)
-	code, body, h := e.do("GET", "/vendor/highlight.min.js", "", nil)
+	id := filepath.Base(e.repo.Root())
+	for _, p := range []string{"/w/" + id + "/", "/w/" + id} {
+		code, body, h := e.do("GET", p, "", nil)
+		if code != 200 || h.Get("Content-Type") != "text/html; charset=utf-8" || !strings.Contains(body, `src="/assets/app.js"`) {
+			t.Fatalf("%s: %d %s %.200s", p, code, h.Get("Content-Type"), body)
+		}
+	}
+	// Assets sit at a fixed path, the same for every worktree and with none attached.
+	code, body, h := e.do("GET", "/assets/app.js", "", nil)
 	if code != 200 || h.Get("Content-Type") != "text/javascript; charset=utf-8" || len(body) < 1000 {
-		t.Fatalf("vendor js: %d %s", code, h.Get("Content-Type"))
+		t.Fatalf("app.js: %d %s", code, h.Get("Content-Type"))
 	}
-	if code, _, h := e.do("GET", "/vendor/README", "", nil); code != 200 || h.Get("Content-Type") != "text/plain; charset=utf-8" {
-		t.Fatalf("vendor readme: %d", code)
+	if code, _, h := e.do("GET", "/assets/index.css", "", nil); code != 200 || h.Get("Content-Type") != "text/css; charset=utf-8" {
+		t.Fatalf("css: %d %s", code, h.Get("Content-Type"))
 	}
-	for _, p := range []string{"/vendor/nope.js", "/vendor/../ui.html", "/api/nope", "/w/" + filepath.Base(e.repo.Root()) + "/api/worktrees"} {
+	for _, p := range []string{"/assets/nope.js", "/assets/../index.html", "/assets/", "/assets", "/vendor/highlight.min.js",
+		"/api/nope", "/w/" + id + "/api/worktrees", "/w/" + id + "/assets/app.js"} {
 		if code, _, _ := e.do("GET", p, "", nil); code != 404 {
 			t.Fatalf("%s: %d", p, code)
 		}
+	}
+	if code, _, _ := e.do("GET", "/assets/app.js", "", map[string]string{"Host": "evil.example"}); code != 403 {
+		t.Fatalf("evil host asset: %d", code)
 	}
 	if code, _ := e.post("/api/nope", `{}`); code != 404 {
 		t.Fatalf("post nope: %d", code)
@@ -240,6 +252,9 @@ func TestVendorAndUnknownRoutes(t *testing.T) {
 	}
 	if code, v := e.get("/api/meta"); code != 404 || v["error"] != "no such worktree" {
 		t.Fatalf("empty hub meta: %d %v", code, v)
+	}
+	if code, _, _ := e.do("GET", "/assets/app.js", "", nil); code != 200 {
+		t.Fatalf("assets with no worktrees: %d", code)
 	}
 }
 

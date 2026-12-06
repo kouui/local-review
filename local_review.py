@@ -817,24 +817,26 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Location", f"/w/{first}/")
             self.send_header("Content-Length", "0")
             return self.end_headers()
-        if not u.path.startswith("/vendor/"):
-            if not self._resolve(u):
-                return
-            u = urlparse(self.path)
+        if u.path.startswith("/assets/"):
+            # The built UI (web/dist), shared with the Go version until this one is removed.
+            name = u.path[len("/assets/"):]
+            assets = os.path.join(HERE, "web", "dist", "assets")
+            if not name or name not in os.listdir(assets) or not os.path.isfile(os.path.join(assets, name)):
+                return self._json({"error": "not found"}, 404)
+            ctype = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml",
+                     ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8"}.get(os.path.splitext(name)[1],
+                                                                                     "application/octet-stream")
+            with open(os.path.join(assets, name), "rb") as f:
+                return self._send(200, f.read(), ctype)
+        if not self._resolve(u):
+            return
+        u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         repo = self.app.repo if self.app else None
         try:
             if u.path == "/":
-                with open(os.path.join(HERE, "ui.html"), "rb") as f:
+                with open(os.path.join(HERE, "web", "dist", "index.html"), "rb") as f:
                     self._send(200, f.read(), "text/html; charset=utf-8")
-            elif u.path.startswith("/vendor/"):
-                name = u.path[len("/vendor/"):]
-                vendor = os.path.join(HERE, "vendor")
-                if name not in os.listdir(vendor):
-                    return self._json({"error": "not found"}, 404)
-                ctype = {".js": "text/javascript", ".css": "text/css"}.get(os.path.splitext(name)[1], "text/plain")
-                with open(os.path.join(vendor, name), "rb") as f:
-                    self._send(200, f.read(), ctype + "; charset=utf-8")
             elif u.path == "/api/meta":
                 st = load_state(repo)
                 self._json({"root": repo.root, "name": os.path.basename(repo.root), "branch": repo.branch(),
