@@ -19,7 +19,8 @@ import (
 	"github.com/kouui/local-review/internal/textutil"
 )
 
-// Server serves the hub's worktrees and the UI assets (ui.html and vendor/*).
+// Server serves the hub's worktrees and the UI: index.html at /w/<id>/ and the files it loads at
+// /assets/*, the same for every worktree.
 type Server struct {
 	Hub    *hub.Hub
 	Assets fs.FS
@@ -134,27 +135,25 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusFound)
 		return
 	}
-	var app *hub.App
-	if !strings.HasPrefix(p, "/vendor/") {
-		var ok bool
-		if app, p, ok = s.resolve(w, p); !ok {
-			return
-		}
+	if strings.HasPrefix(p, "/assets/") {
+		s.asset(w, strings.TrimPrefix(p, "/assets/"))
+		return
+	}
+	app, p, ok := s.resolve(w, p)
+	if !ok {
+		return
 	}
 	q := query(r.URL.RawQuery)
 	var v any
 	var err error
 	switch {
 	case p == "/":
-		body, err := fs.ReadFile(s.Assets, "ui.html")
+		body, err := fs.ReadFile(s.Assets, "index.html")
 		if err != nil {
 			s.fail(w, err)
 			return
 		}
 		s.send(w, http.StatusOK, body, "text/html; charset=utf-8")
-		return
-	case strings.HasPrefix(p, "/vendor/"):
-		s.vendor(w, strings.TrimPrefix(p, "/vendor/"))
 		return
 	case p == "/api/meta":
 		v, err = meta(app)
@@ -171,6 +170,16 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request) {
 		}
 	case p == "/api/comments":
 		v, err = comments(app)
+	case p == "/api/tree":
+		v, err = app.Repo.SnapshotTree(q["rev"])
+	case p == "/api/file":
+		if q["path"] == "" {
+			err = errors.New("path is required")
+		} else {
+			v, err = app.Repo.SnapshotFile(q["path"], q["rev"])
+		}
+	case p == "/api/revs":
+		v, err = app.Repo.RecentRevs()
 	case p == "/api/version":
 		v = map[string]any{"v": app.Repo.Store.Version(), "watching": app.Repo.Store.Watching()}
 	default:
@@ -184,21 +193,24 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request) {
 	s.json(w, v, http.StatusOK)
 }
 
-func (s *Server) vendor(w http.ResponseWriter, name string) {
-	entries, _ := fs.ReadDir(s.Assets, "vendor")
+// asset serves one of the built UI's files. Only names listed in assets/ are served, so a path
+// can't reach anything else.
+func (s *Server) asset(w http.ResponseWriter, name string) {
+	entries, _ := fs.ReadDir(s.Assets, "assets")
 	for _, e := range entries {
 		if e.Name() != name || e.IsDir() {
 			continue
 		}
-		body, err := fs.ReadFile(s.Assets, "vendor/"+name)
+		body, err := fs.ReadFile(s.Assets, "assets/"+name)
 		if err != nil {
 			break
 		}
-		ctype := map[string]string{".js": "text/javascript", ".css": "text/css"}[path.Ext(name)]
+		ctype := map[string]string{".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+			".svg": "image/svg+xml", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8"}[path.Ext(name)]
 		if ctype == "" {
-			ctype = "text/plain"
+			ctype = "application/octet-stream"
 		}
-		s.send(w, http.StatusOK, body, ctype+"; charset=utf-8")
+		s.send(w, http.StatusOK, body, ctype)
 		return
 	}
 	s.json(w, map[string]string{"error": "not found"}, http.StatusNotFound)

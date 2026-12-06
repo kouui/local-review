@@ -1,0 +1,49 @@
+import { execFileSync } from 'node:child_process';
+import { expect, type Page } from '@playwright/test';
+import type { E2E } from './global-setup';
+
+export const env: E2E = JSON.parse(process.env.LR_E2E ?? '{}');
+
+/** Runs the local-review CLI in a worktree, the way an agent would. */
+export function cli(args: string[], cwd = env.repo): string {
+  return execFileSync(env.bin, args, { cwd, encoding: 'utf8', env: { ...process.env, LOCAL_REVIEW_HOME: env.home } });
+}
+
+export async function api<T = unknown>(path: string, body?: unknown, prefix = '/w/tipcalc'): Promise<T> {
+  const r = await fetch(env.url + prefix + path, body === undefined ? {} : {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Local-Review': '1' }, body: JSON.stringify(body),
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error(JSON.stringify(j));
+  return j as T;
+}
+
+/** Opens a worktree's page and waits for the diff (or snapshot) to load. */
+export async function open(page: Page, id = 'tipcalc') {
+  await page.goto(`${env.url}/w/${id}/`);
+  await expect(page.locator('header h1')).toBeVisible();
+}
+
+/** The paths in the file tree, sorted. */
+export async function treePaths(page: Page): Promise<string[]> {
+  return (await page.locator('aside [data-path]').evaluateAll((els) => els.map((e) => e.getAttribute('data-path')!))).sort();
+}
+
+export async function setMode(page: Page, mode: string) {
+  await page.getByTestId('mode').selectOption(mode);
+}
+
+/** Waits until the file tree lists exactly these paths. */
+export async function expectFiles(page: Page, paths: string[]) {
+  await expect.poll(() => treePaths(page)).toEqual([...paths].sort());
+}
+
+export const CALC = 'src/main/kotlin/tips/TipCalculator.kt';
+export const SPLIT = 'src/main/kotlin/tips/Split.kt';
+export const TEST = 'src/test/kotlin/tips/TipCalculatorTest.kt';
+export const STRINGS = 'src/main/res/values/strings.xml';
+export const BUILD = 'build.gradle.kts';
+
+export function file(page: Page, path: string) {
+  return page.locator(`section.file[data-path="${path}"]`);
+}

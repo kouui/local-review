@@ -15,6 +15,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -29,11 +31,25 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - name: go test
         run: go test ./...
-      - name: highlight tests
-        run: node test_highlight.js
+      - name: web dependencies
+        run: npm --prefix web ci
+      - name: web type check (svelte-check)
+        run: npm --prefix web run check
+      - name: web unit tests (vitest)
+        run: npm --prefix web test
+      - name: web/dist is up to date with web/src
+        run: |
+          npm --prefix web run build
+          git status --porcelain --untracked-files=all -- web/dist
+          test -z "$(git status --porcelain --untracked-files=all -- web/dist)" || {
+            echo "web/dist differs from a fresh build: run 'make web' and commit web/dist"; git diff --stat -- web/dist; exit 1; }
       - name: Python tests (until the Python version is removed)
         run: python3 test_local_review.py
       - name: parity with the Python version
         run: scripts/parity.sh
-      - name: smoke test of the built binary
+      - name: smoke test of the built binary (no Node at run time)
         run: scripts/smoke.sh
+      - name: Playwright browser
+        run: npx --prefix web playwright install --with-deps chromium
+      - name: end-to-end tests (Playwright)
+        run: npm --prefix web run e2e -- --trace off

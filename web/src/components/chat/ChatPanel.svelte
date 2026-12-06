@@ -1,0 +1,123 @@
+<script lang="ts">
+  // Chat with the agent, docked on the right. Messages go to the agent straight away.
+  import { t } from '../../lib/i18n/index.svelte';
+  import { autofocus } from '../../lib/actions';
+  import { linesLabel } from '../../lib/labels';
+  import { useApp } from '../../lib/state/app.svelte';
+  import ChatMessage from './ChatMessage.svelte';
+
+  const { review, diff, ui } = useApp();
+  let log: HTMLDivElement;
+  let sending = $state(false);
+  let error = $state('');
+  let nearBottom = true;
+
+  const agentCount = $derived(review.chat.filter((m) => m.author !== 'reviewer').length);
+  const last = $derived(review.chat[review.chat.length - 1]);
+  const on = $derived(review.watching || !!review.chatWorking);
+
+  $effect(() => ui.markChatSeen(agentCount));
+  // Follow new messages when the log was scrolled to (near) the bottom.
+  $effect.pre(() => {
+    void review.chat;
+    void review.chatWorking;
+    if (log) nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  });
+  $effect(() => {
+    void review.chat;
+    void review.chatWorking;
+    if (nearBottom) log.scrollTop = log.scrollHeight;
+  });
+
+  async function send(text?: string) {
+    const fromInput = text === undefined;
+    const typed = ui.chatText;
+    const body = (fromInput ? typed : text).trim();
+    if (!body || sending) return;
+    sending = true;
+    error = '';
+    try {
+      const ref = fromInput && ui.chatRef ? ui.chatRef : null;
+      await review.sendChat({ body, branch: ref ? ref.branch : diff.reviewBranch, ref });
+      // The box stays editable while the message goes out: only clear what was sent, not
+      // anything the reviewer typed or referenced in the meantime.
+      if (fromInput && ui.chatText === typed && ui.chatRef === ref) {
+        ui.chatText = '';
+        ui.chatRef = null;
+      }
+      nearBottom = true;
+      log.scrollTop = log.scrollHeight;
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      sending = false;
+    }
+  }
+  function keydown(e: KeyboardEvent) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      void send();
+    }
+  }
+</script>
+
+<section class="chat" aria-label={t('chat.aria')} data-testid="chat">
+  <div class="chat-head">
+    <strong>{t('chat.title')}</strong>
+    <span class="status" class:on title={on ? t('chat.statusOnTitle') : t('chat.statusOffTitle')}>
+      <span class="dot"></span><span>{review.chatWorking ? t('chat.working') : review.watching ? t('chat.watching') : t('chat.notWatching')}</span>
+    </span>
+    <button class="link" onclick={() => ui.setChatOpen(false)} title={t('chat.close')} aria-label={t('chat.close')}>✕</button>
+  </div>
+  <div class="log" bind:this={log} data-testid="chat-log">
+    {#if review.chat.length}
+      {#each review.chat as m (m.id)}
+        <ChatMessage {m} last={m === last} onsuggest={(s) => send(s)} />
+      {/each}
+      {#if review.chatWorking}
+        <div class="tail"><span>{t('chat.agentWorking')}</span><span class="dots"></span></div>
+      {:else if last.author === 'reviewer'}
+        <div class="tail">{review.watching ? t('chat.sent') : t('chat.noWatcher')}</div>
+      {/if}
+    {:else}
+      <div class="empty">{t('chat.empty')}</div>
+    {/if}
+  </div>
+  <div class="compose" data-form>
+    {#if ui.chatRef}
+      {@const r = ui.chatRef}
+      <span class="ref-chip">@<span data-content>{r.branch && r.branch !== diff.reviewBranch ? `[${r.branch}] ` : ''}{r.file}:{linesLabel(r.start_line, r.line)}</span>{r.side === 'old' ? t('loc.old') : ''}
+        <button class="x" onclick={() => (ui.chatRef = null)} title={t('chat.removeRef')} aria-label={t('chat.removeRef')}>✕</button></span>
+    {/if}
+    <textarea bind:value={ui.chatText} placeholder={t('chat.placeholder')} onkeydown={keydown} use:autofocus data-testid="chat-input"></textarea>
+    <div class="btns"><span class="hint">{t('chat.hint')}</span>
+      {#if error}<span class="err" data-content>{error}</span>{/if}
+      <button class="primary" onclick={() => send()} disabled={sending}>{t('chat.send')}</button></div>
+  </div>
+</section>
+
+<style>
+  .chat { position: sticky; top: var(--header-h); width: var(--chat-w, 420px); flex-shrink: 0; height: calc(100vh - var(--header-h));
+          display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--bg); }
+  .chat-head { display: flex; gap: 8px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--border);
+               background: var(--panel); font-size: 13px; }
+  .chat-head strong { font-weight: 600; }
+  .status { flex: 1; display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 12px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+  .status.on .dot { background: var(--add-sign); }
+  .log { flex: 1; overflow: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+  .empty { color: var(--muted); font-size: 13px; margin: auto 0; text-align: center; padding: 0 12px; }
+  .tail { color: var(--muted); font-size: 13px; display: flex; gap: 8px; align-items: center; }
+  .dots::after { content: '…'; animation: dots 1.2s steps(4, end) infinite; display: inline-block; width: 1.2em;
+                 overflow: hidden; vertical-align: bottom; }
+  @keyframes dots { from { width: 0; } to { width: 1.2em; } }
+  .compose { border-top: 1px solid var(--border); padding: 10px 14px 12px; background: var(--panel); }
+  .compose textarea { min-height: 64px; max-height: 40vh; background: var(--bg); }
+  .compose .btns { margin-top: 6px; }
+  .ref-chip { display: inline-flex; gap: 1px; align-items: center; max-width: 100%; font-family: var(--mono); font-size: 11.5px;
+              border: 1px solid var(--border); border-radius: 12px; padding: 0 8px; line-height: 20px; color: var(--accent);
+              background: var(--bg); margin-bottom: 4px; }
+  .ref-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+  .x { margin-left: 5px; border: none; background: none; padding: 0; color: var(--muted); font-size: 13px; line-height: 1; }
+</style>

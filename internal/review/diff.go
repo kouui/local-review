@@ -173,6 +173,24 @@ func (r *Repo) ResolveView(mode, base, branch string, stack *Stack, rev string) 
 			return "", "", "", err
 		}
 		return old, tree, fmt.Sprintf("%s %s (committed)", textutil.Prefix(name, 8), subject), nil
+	case "compare":
+		// Any commit against the working tree as it is now, untracked files included.
+		if rev == "" {
+			return "", "", "", errors.New("compare view needs a commit")
+		}
+		name, sha, err := r.resolveRef(rev)
+		if err != nil {
+			return "", "", "", err
+		}
+		subject, err := r.run1("log", "-1", "--format=%s", sha, "--")
+		if err != nil {
+			return "", "", "", err
+		}
+		tree, err := r.Git.SnapshotTree()
+		if err != nil {
+			return "", "", "", err
+		}
+		return sha, tree, fmt.Sprintf("%s %s → working tree", textutil.Prefix(name, 8), subject), nil
 	case "stack":
 		phase, err := stackPhase(stack, branch)
 		if err != nil {

@@ -217,19 +217,31 @@ func TestDiffAndRevisionValidation(t *testing.T) {
 	}
 }
 
-func TestVendorAndUnknownRoutes(t *testing.T) {
+func TestUIAndAssets(t *testing.T) {
 	e := start(t)
-	code, body, h := e.do("GET", "/vendor/highlight.min.js", "", nil)
+	id := filepath.Base(e.repo.Root())
+	for _, p := range []string{"/w/" + id + "/", "/w/" + id} {
+		code, body, h := e.do("GET", p, "", nil)
+		if code != 200 || h.Get("Content-Type") != "text/html; charset=utf-8" || !strings.Contains(body, `src="/assets/app.js"`) {
+			t.Fatalf("%s: %d %s %.200s", p, code, h.Get("Content-Type"), body)
+		}
+	}
+	// Assets sit at a fixed path, the same for every worktree and with none attached.
+	code, body, h := e.do("GET", "/assets/app.js", "", nil)
 	if code != 200 || h.Get("Content-Type") != "text/javascript; charset=utf-8" || len(body) < 1000 {
-		t.Fatalf("vendor js: %d %s", code, h.Get("Content-Type"))
+		t.Fatalf("app.js: %d %s", code, h.Get("Content-Type"))
 	}
-	if code, _, h := e.do("GET", "/vendor/README", "", nil); code != 200 || h.Get("Content-Type") != "text/plain; charset=utf-8" {
-		t.Fatalf("vendor readme: %d", code)
+	if code, _, h := e.do("GET", "/assets/index.css", "", nil); code != 200 || h.Get("Content-Type") != "text/css; charset=utf-8" {
+		t.Fatalf("css: %d %s", code, h.Get("Content-Type"))
 	}
-	for _, p := range []string{"/vendor/nope.js", "/vendor/../ui.html", "/api/nope", "/w/" + filepath.Base(e.repo.Root()) + "/api/worktrees"} {
+	for _, p := range []string{"/assets/nope.js", "/assets/../index.html", "/assets/", "/assets", "/vendor/highlight.min.js",
+		"/api/nope", "/w/" + id + "/api/worktrees", "/w/" + id + "/assets/app.js"} {
 		if code, _, _ := e.do("GET", p, "", nil); code != 404 {
 			t.Fatalf("%s: %d", p, code)
 		}
+	}
+	if code, _, _ := e.do("GET", "/assets/app.js", "", map[string]string{"Host": "evil.example"}); code != 403 {
+		t.Fatalf("evil host asset: %d", code)
 	}
 	if code, _ := e.post("/api/nope", `{}`); code != 404 {
 		t.Fatalf("post nope: %d", code)
@@ -240,5 +252,61 @@ func TestVendorAndUnknownRoutes(t *testing.T) {
 	}
 	if code, v := e.get("/api/meta"); code != 404 || v["error"] != "no such worktree" {
 		t.Fatalf("empty hub meta: %d %v", code, v)
+	}
+	if code, _, _ := e.do("GET", "/assets/app.js", "", nil); code != 200 {
+		t.Fatalf("assets with no worktrees: %d", code)
+	}
+}
+
+func TestSnapshotRoutes(t *testing.T) {
+	e := start(t)
+	id := filepath.Base(e.repo.Root())
+	code, tree := e.get("/w/" + id + "/api/tree")
+	if code != 200 || tree["rev"] != "" || tree["commit"] != nil || len(tree["files"].([]any)) != 2 {
+		t.Fatalf("working tree: %d %v", code, tree)
+	}
+	code, tree = e.get("/api/tree?rev=main")
+	if files := tree["files"].([]any); code != 200 || tree["rev"] != "main" || len(files) != 2 || files[1] != "Gone.txt" {
+		t.Fatalf("main: %d %v", code, tree)
+	}
+	code, f := e.get("/api/file?path=Foo.kt&rev=main")
+	if code != 200 || f["text"] != testutil.FooV1 || f["binary"] != false || f["too_large"] != false || f["size"] != float64(len(testutil.FooV1)) {
+		t.Fatalf("file at main: %d %v", code, f)
+	}
+	code, f = e.get("/api/file?path=New%20File.md&rev=")
+	if code != 200 || f["text"] != "untracked new\n" || f["rev"] != "" {
+		t.Fatalf("working file: %d %v", code, f)
+	}
+	os.WriteFile(filepath.Join(e.repo.Root(), "blob.bin"), []byte{1, 0, 2}, 0o644)
+	if code, f = e.get("/api/file?path=blob.bin"); code != 200 || f["binary"] != true || f["text"] != nil {
+		t.Fatalf("binary: %d %v", code, f)
+	}
+	secret := filepath.Join(t.TempDir(), "secret")
+	os.WriteFile(secret, []byte("PRIVATE"), 0o600)
+	os.Symlink(secret, filepath.Join(e.repo.Root(), "link"))
+	pwned := filepath.Join(t.TempDir(), "pwned")
+	for _, q := range []string{"/api/file", "/api/file?path=../x", "/api/file?path=%2Fetc%2Fpasswd", "/api/file?path=link",
+		"/api/file?path=Foo.kt&rev=nope", "/api/file?path=Foo.kt&rev=--output=" + pwned, "/api/tree?rev=--output=" + pwned,
+		"/api/tree?rev=nope", "/api/file?path=Nope.kt"} {
+		code, body, _ := e.do("GET", q, "", nil)
+		if code != 400 || !strings.Contains(body, `"error"`) || strings.Contains(body, "PRIVATE") {
+			t.Fatalf("%s: %d %s", q, code, body)
+		}
+	}
+	if _, err := os.Stat(pwned); err == nil {
+		t.Fatal("a revision was passed to git as an option")
+	}
+	code, revs := e.get("/api/revs")
+	if code != 200 || revs["branch"] != "feature" || len(revs["commits"].([]any)) != 2 {
+		t.Fatalf("revs: %d %v", code, revs)
+	}
+	code, view := e.get("/api/diff?mode=compare&rev=main")
+	if code != 200 || view["mode"] != "compare" || len(view["files"].([]any)) != 5 {
+		t.Fatalf("compare: %d %v", code, view)
+	}
+	for _, q := range []string{"mode=compare", "mode=compare&rev=nope", "mode=compare&rev=--all"} {
+		if code, v := e.get("/api/diff?" + q); code != 400 {
+			t.Fatalf("%s: %d %v", q, code, v)
+		}
 	}
 }

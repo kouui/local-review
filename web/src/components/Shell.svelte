@@ -1,0 +1,106 @@
+<script lang="ts">
+  // The page: header, banner, file tree, the diff or snapshot, and the chat panel. Owns the
+  // page-wide keyboard shortcuts and the once-a-second poll.
+  import { onDestroy } from 'svelte';
+  import { provideApp, type App } from '../lib/state/app.svelte';
+  import Header from './header/Header.svelte';
+  import Banner from './Banner.svelte';
+  import Sidebar from './sidebar/Sidebar.svelte';
+  import Resizer from './sidebar/Resizer.svelte';
+  import DiffPane from './diff/DiffPane.svelte';
+  import SnapshotPane from './snapshot/SnapshotPane.svelte';
+  import ChatPanel from './chat/ChatPanel.svelte';
+  import SubmitDialog from './SubmitDialog.svelte';
+
+  let { app }: { app: App } = $props();
+  // The stores are created once per page; App never swaps them.
+  // svelte-ignore state_referenced_locally
+  provideApp(app);
+  // svelte-ignore state_referenced_locally
+  const { meta, review, diff, snap, ui } = app;
+
+  let submitOpen = $state(false);
+  let started = { diff: false, snapshot: false };
+
+  document.title = `review · ${meta.name}`;
+  review.onThreadsChanged = () => ui.showBanner('banner.threadsChanged', undefined, true);
+
+  // Each display loads the first time it's shown, and again on refresh.
+  $effect(() => {
+    const d = ui.display;
+    if (d === 'diff' && !started.diff) {
+      started.diff = true;
+      void diff.load();
+    } else if (d === 'snapshot' && !started.snapshot) {
+      started.snapshot = true;
+      void snap.load();
+      void snap.loadRevs();
+    }
+  });
+
+  review.load().then(() => review.startPolling(), () => review.startPolling());
+  onDestroy(() => review.stopPolling());
+
+  function refresh() {
+    // Comments are anchored by the server when it lists them, so code that moved under them
+    // (the agent edited without replying) only shows up by listing them again.
+    void review.load();
+    if (ui.display === 'diff') void diff.load();
+    else {
+      void snap.load();
+      void snap.loadRevs();
+    }
+  }
+
+  function onKeydown(e: KeyboardEvent) {
+    const target = e.target as HTMLElement;
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && target.tagName === 'TEXTAREA') {
+      // Ctrl/⌘+Enter presses the primary button of the form the textarea is in.
+      const btn = target.closest('[data-form]')?.querySelector<HTMLButtonElement>('button.primary');
+      if (btn) {
+        e.preventDefault();
+        btn.click();
+      }
+      return;
+    }
+    if (['TEXTAREA', 'INPUT', 'SELECT'].includes(target.tagName) || target.isContentEditable) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === 'r') refresh();
+    else if (e.key === '[') diff.stepCommit(-1);
+    else if (e.key === ']') diff.stepCommit(1);
+    else if (e.key === 'f') ui.toggleFiles();
+    else if (e.key === 's') ui.setSideBySide(!ui.sideBySide);
+    else if (e.key === 'c') {
+      e.preventDefault();
+      ui.setChatOpen(!ui.chatOpen);
+    }
+  }
+</script>
+
+<svelte:window onkeydown={onKeydown} />
+
+<Header {refresh} onsubmit={() => (submitOpen = true)} />
+<Banner {refresh} />
+<div class="layout" class:no-files={!ui.filesShown} style:--files-w={ui.filesWidth ? `${ui.filesWidth}px` : null}>
+  {#if ui.filesShown}
+    <Sidebar />
+    <Resizer />
+  {/if}
+  <main>
+    {#if ui.display === 'diff'}
+      <DiffPane />
+    {:else}
+      <SnapshotPane />
+    {/if}
+  </main>
+  {#if ui.chatOpen}
+    <ChatPanel />
+  {/if}
+</div>
+<SubmitDialog bind:open={submitOpen} />
+
+<style>
+  .layout { display: flex; align-items: flex-start; }
+  main { flex: 1; min-width: 0; padding: 16px 20px 96px 8px; }
+  .no-files main { padding-left: 20px; }
+</style>

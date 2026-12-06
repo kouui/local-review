@@ -1,0 +1,159 @@
+// Page state that isn't data from the server: layout, panels, the banner, open comment forms,
+// line selections and the chat draft.
+import { SvelteSet } from 'svelte/reactivity';
+import { getGlobal, setGlobal, type Prefs } from '../prefs';
+import type { Key, Params } from '../i18n/index.svelte';
+import type { Side, Target } from '../types';
+
+export type Display = 'diff' | 'snapshot';
+
+/** A line range on one side of one file, lit up on the page. */
+export interface Range {
+  file: string;
+  side: Side;
+  start: number;
+  end: number;
+}
+
+export interface CommentForm {
+  /** Where the form sits: `<side>:<line>` under a line, or `file` above the file's lines. */
+  slot: string;
+  /** The diff view it was opened in (DiffStore.viewKey); it only shows, and saves, there. */
+  view: string;
+  /** The branch its comment belongs to, fixed when it was opened (the stack branch, or null). */
+  branch: string | null;
+  target: Target;
+  text: string;
+  error: string;
+}
+
+const FILES_W_KEY = 'lr:files-width';
+const SBS_KEY = 'lr:side-by-side';
+
+export type Banner = { key: Key; params?: Params; reload: boolean } | null;
+
+export class UiStore {
+  display = $state<Display>('diff');
+  filesShown = $state(true);
+  filesWidth = $state<number | null>(null);
+  /** Global, like the file list width: a way of reading diffs, not a per-repo setting. */
+  sideBySide = $state(false);
+  chatOpen = $state(false);
+  chatSeen = $state(0);
+  banner = $state.raw<Banner>(null);
+  /** Open comment forms, by formKey(file path). */
+  forms = $state<Record<string, CommentForm[]>>({});
+  /** The range being dragged out with the mouse. */
+  drag = $state.raw<Range | null>(null);
+  /** The last line clicked, so shift-click can extend it into a range. */
+  lastLine: { file: string; side: Side; line: number } | null = null;
+  /** A range lit up for a moment (a hovered thread, a jump from the chat). */
+  hover = $state.raw<Range | null>(null);
+  flash = $state.raw<Range | null>(null);
+  /** Threads the reviewer unfolded (resolved ones start folded). */
+  unfolded = new SvelteSet<string>();
+  /** The file whose header is at the top of the page. */
+  currentFile = $state<string | null>(null);
+  chatText = $state('');
+  chatRef = $state.raw<(Target & { branch: string | null }) | null>(null);
+  private flashTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(private readonly prefs: Prefs) {
+    this.display = prefs.get('display', 'diff') === 'snapshot' ? 'snapshot' : 'diff';
+    this.filesShown = prefs.get('files', '1') !== '0';
+    this.chatOpen = prefs.get('chat', '0') === '1';
+    this.chatSeen = +prefs.get('chatSeen', '0') || 0;
+    this.sideBySide = getGlobal(SBS_KEY) === '1';
+    const w = +(getGlobal(FILES_W_KEY) ?? '') || null;
+    this.filesWidth = w;
+  }
+
+  setDisplay(d: Display) {
+    this.display = d;
+    this.prefs.set('display', d);
+  }
+
+  toggleFiles() {
+    this.filesShown = !this.filesShown;
+    this.prefs.set('files', this.filesShown ? '1' : '0');
+  }
+
+  setFilesWidth(px: number | null, save = false) {
+    if (px === null) {
+      this.filesWidth = null;
+      setGlobal(FILES_W_KEY, null);
+      return;
+    }
+    this.filesWidth = Math.round(Math.min(Math.max(px, 180), window.innerWidth * 0.6));
+    if (save) setGlobal(FILES_W_KEY, String(this.filesWidth));
+  }
+
+  setSideBySide(on: boolean) {
+    this.sideBySide = on;
+    setGlobal(SBS_KEY, on ? '1' : null);
+  }
+
+  setChatOpen(open: boolean) {
+    this.chatOpen = open;
+    this.prefs.set('chat', open ? '1' : '0');
+  }
+
+  markChatSeen(n: number) {
+    if (this.chatSeen === n) return;
+    this.chatSeen = n;
+    this.prefs.set('chatSeen', String(n));
+  }
+
+  showBanner(key: Key, params?: Params, reload = false) {
+    this.banner = { key, params, reload };
+  }
+
+  hideBanner() {
+    this.banner = null;
+  }
+
+  /** The file's forms opened in this view; those of other views wait until it's shown again. */
+  formsFor(file: string, view: string): CommentForm[] {
+    return (this.forms[formKey(file)] ?? []).filter((f) => f.view === view);
+  }
+
+  /** Opens a form (or focuses the one already there). Untouched forms in the file are replaced. */
+  openForm(file: string, slot: string, target: Target, view: string, branch: string | null): CommentForm {
+    const key = formKey(file);
+    const list = (this.forms[key] ??= []);
+    const existing = list.find((f) => f.view === view && f.slot === slot && sameTarget(f.target, target));
+    if (existing) return existing;
+    const kept = list.filter((f) => f.text.trim());
+    kept.push({ slot, view, branch, target, text: '', error: '' });
+    this.forms[key] = kept;
+    return kept[kept.length - 1];
+  }
+
+  closeForm(file: string, form: CommentForm) {
+    const key = formKey(file);
+    const list = this.forms[key];
+    if (list) this.forms[key] = list.filter((f) => f !== form);
+  }
+
+  clearForms() {
+    this.forms = {};
+  }
+
+  flashRange(r: Range) {
+    this.flash = r;
+    if (this.flashTimer) clearTimeout(this.flashTimer);
+    this.flashTimer = setTimeout(() => (this.flash = null), 2000);
+  }
+}
+
+/**
+ * The key of a file's forms. A bare path can name an inherited property of the backing object
+ * (a root-level file called `constructor` or `toString`), which reads back as a function.
+ */
+function formKey(file: string): string {
+  return `f:${file}`;
+}
+
+function sameTarget(a: Target, b: Target) {
+  return a.file === b.file && a.side === b.side && a.line === b.line && (a.start_line ?? 0) === (b.start_line ?? 0);
+}

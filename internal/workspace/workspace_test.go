@@ -52,3 +52,29 @@ func TestReadFileStaysInsideTheWorktree(t *testing.T) {
 		t.Errorf("a path that climbs out should be ErrOutside, got %v", err)
 	}
 }
+
+func TestReadFileLimit(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "big.txt"), []byte("0123456789"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ws := &gitWorkspace{repo: &git.Repo{Root: root}}
+	if data, size, err := ws.ReadFileLimit("big.txt", 10); err != nil || size != 10 || string(data) != "0123456789" {
+		t.Fatalf("at the limit: %q %d %v", data, size, err)
+	}
+	if data, size, err := ws.ReadFileLimit("big.txt", 9); err != nil || size != 10 || data != nil {
+		t.Fatalf("over the limit: %q %d %v", data, size, err)
+	}
+	if _, _, err := ws.ReadFileLimit("dir", 100); !errors.Is(err, ErrNotFile) {
+		t.Fatalf("a directory: %v", err)
+	}
+	if _, err := ws.ReadFile("dir"); !errors.Is(err, ErrNotFile) {
+		t.Fatalf("ReadFile of a directory: %v", err)
+	}
+	if _, _, err := ws.ReadFileLimit("../x", 100); !errors.Is(err, ErrOutside) {
+		t.Fatalf("outside: %v", err)
+	}
+}
