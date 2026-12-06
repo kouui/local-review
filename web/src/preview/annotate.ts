@@ -250,8 +250,12 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
         missing.push(m.id);
         continue;
       }
-      const cls = `mark${m.css ? '' : ' text'}${m.draft ? ' draft' : ''}`;
-      for (const r of rects) box(cls, r, { 'data-mark': m.id });
+      const cls = `mark${m.css ? '' : ' text'}${m.draft ? ' draft' : ''}${flashing?.id === m.id ? ' flash' : ''}`;
+      for (const r of rects) {
+        const d = box(cls, r, { 'data-mark': m.id });
+        // A flash goes on from where it was: the boxes are new, the animation isn't.
+        if (flashing?.id === m.id) d.style.animationDelay = `${flashing.at - performance.now()}ms`;
+      }
       // A native button: it takes the keyboard's focus, Enter and Space, and has a name.
       const b = document.createElement('button');
       b.className = `badge${m.draft ? ' draft' : ''}`;
@@ -309,6 +313,8 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
     });
   }
 
+  /** The mark flashing, and since when; draw keeps it flashing. */
+  let flashing: { id: string; at: number } | null = null;
   function flash(id: string) {
     const m = marks.find((x) => x.id === id);
     if (!m) return;
@@ -316,9 +322,12 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
     if (!r) return;
     const rect = r.getBoundingClientRect();
     scrollTo({ top: rect.top + scrollY - innerHeight / 3, left: 0, behavior: 'instant' });
+    const now = { id, at: performance.now() };
+    flashing = now;
     draw();
-    for (const d of layer!.querySelectorAll(`[data-mark="${CSS.escape(id)}"]`)) d.classList.add('flash');
     setTimeout(() => {
+      if (flashing !== now) return;
+      flashing = null;
       for (const d of layer?.querySelectorAll(`[data-mark="${CSS.escape(id)}"]`) ?? []) d.classList.remove('flash');
     }, 1600);
   }
@@ -407,6 +416,9 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
     post({ type: 'go', path: url.pathname });
   });
   addEventListener('resize', redraw);
+  // A scroll moves what is in a scrolled box, and fixed and sticky things: draw again. Scroll
+  // events don't bubble, but they pass the window on their way down.
+  addEventListener('scroll', redraw, { capture: true, passive: true });
   addEventListener('load', redraw);
   addEventListener('DOMContentLoaded', () => {
     new ResizeObserver(redraw).observe(document.body);

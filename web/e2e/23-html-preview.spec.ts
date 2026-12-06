@@ -225,6 +225,25 @@ test("the page's own scripts can be turned off; annotating still works", async (
   }
 });
 
+test('marks follow a box that scrolls, and keep flashing', async ({ page }) => {
+  const frame = await preview(page);
+  const id = ids[0];
+  await expect.poll(() => markOn(frame, id, 'main > section p >> nth=0')).toBe(true);
+  // The section becomes a box that scrolls its own content.
+  await frame.locator('main > section').evaluate((s: HTMLElement) => {
+    s.style.height = '60px';
+    s.style.overflow = 'auto';
+  });
+  await expect.poll(() => markOn(frame, id, 'main > section p >> nth=0')).toBe(true);
+  await card(page, id).locator('.thead').click();
+  await expect(mark(frame, id)).toHaveClass(/flash/);
+  const before = (await frame.locator('main > section p').first().boundingBox())!;
+  await frame.locator('main > section').evaluate((s) => s.scrollBy(0, 30));
+  await expect.poll(async () => (await frame.locator('main > section p').first().boundingBox())!.y).toBeLessThan(before.y - 20);
+  await expect.poll(() => markOn(frame, id, 'main > section p >> nth=0')).toBe(true);
+  await expect(mark(frame, id)).toHaveClass(/flash/);
+});
+
 test('the source view shows the same threads, an element under its lines', async ({ page }) => {
   await preview(page);
   const cards = page.getByTestId('preview-cards').locator('[data-card]');
