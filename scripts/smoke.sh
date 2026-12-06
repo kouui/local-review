@@ -23,7 +23,18 @@ expect() { case "$1" in *"$2"*) ;; *) printf '%s\n' "$1" >&2; fail "$3: no \"$2\
 
 step "build"
 (cd "$root" && go build -o "$work/build/local-review" ./cmd/local-review)
-mkdir -p "$work/bin" && cp "$work/build/local-review" "$work/bin/" && rm -rf "$work/build"
+mkdir -p "$work/real" && cp "$work/build/local-review" "$work/real/" && rm -rf "$work/build"
+# Every run goes through bin/local-review, which logs its arguments to runs.log (one line a run,
+# each argument followed by a tab, in a single write) and execs the binary, so that signals reach
+# the binary itself. The end of this script checks that log against the README.
+mkdir -p "$work/bin"
+cat > "$work/bin/local-review" <<EOF
+#!/bin/sh
+run="\$(printf '%s\t' "\$@")"
+printf '%s\n' "\$run" >> '$work/runs.log'
+exec '$work/real/local-review' "\$@"
+EOF
+chmod +x "$work/bin/local-review"
 # Only git on the PATH: the binary must not need node (or anything from web/) at run time.
 mkdir -p "$work/path" && ln -s "$(command -v git)" "$work/path/git"
 if PATH="$work/path" command -v node >/dev/null; then fail "node still on PATH"; fi
@@ -160,6 +171,20 @@ echo "$out"
 expect "$out" "pass --force" "clean --all with a draft"
 local-review clean --all --force "${portflag[@]}"
 expect "$(local-review list --all)" "No open review comments." "clean --all --force discards the rest"
+
+# Each local-review command the README shows was run above, with each long option the README
+# gives it (in its comment too): checked against runs.log, what was run, not this script's text.
+step "README.md coverage"
+while IFS= read -r use; do
+  cmd="$(printf '%s' "$use" | cut -d' ' -f2)"
+  for flag in "" $(printf '%s' "$use" | grep -oE -- '--[a-z-]+' || true); do
+    awk -F'\t' -v c="$cmd" -v f="$flag" '
+      $1 == c { if (f == "") found = 1; for (i = 2; i < NF; i++) if ($i == f || index($i, f "=") == 1) found = 1 }
+      END { exit !found }' "$work/runs.log" ||
+      fail "\`local-review $cmd${flag:+ $flag}\` was never run (README: $use)"
+  done
+done < <(grep -oE 'local-review [a-z]+[^`]*' "$root/README.md")
+echo "every local-review command and long option in README.md was run"
 
 echo
 echo "smoke: OK"
