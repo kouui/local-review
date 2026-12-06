@@ -42,6 +42,9 @@
   onDestroy(() => review.stopPolling());
 
   function refresh() {
+    // Comments are anchored by the server when it lists them, so code that moved under them
+    // (the agent edited without replying) only shows up by listing them again.
+    void review.load();
     if (ui.display === 'diff') void diff.load();
     else {
       void snap.load();
