@@ -129,6 +129,8 @@ func (r *Repo) linesSelector(t *Target, branch string, start, line int) (*anchor
 //	                                                  as the rendered page shows it)
 //	          {type: "html-element", css}  (an element of an HTML file, by a CSS path as the
 //	                                       preview makes it; see anchor.ElementAt)
+//	          {type: "html-element", css, tag, text, fallback?}  (a stored element, found as
+//	                                       the file is now; see anchor.ElementNow)
 //
 // A revision is stored as the full sha of its commit. The selector is completed from the file:
 // a line's text and context, a quote's prefix and suffix.
@@ -251,7 +253,26 @@ func (r *Repo) locationV2(data Data, branch string) (Location, error) {
 		if err != nil {
 			return Location{}, err
 		}
-		e, err := anchor.ElementAt(c.Text, css)
+		var e *anchor.Element
+		if tag, _ := sd["tag"].(string); tag != "" {
+			// A selector made from an existing one (a chat reference turned into a comment): find
+			// its element as the file is now, as its comment would; another element may have its
+			// old path.
+			text, _ := sd["text"].(string)
+			stored := &anchor.Element{CSS: css, Tag: tag, Text: text}
+			if fd, err := sd.Obj("fallback"); err == nil && fd != nil {
+				stored.Fallback = &anchor.Quote{}
+				stored.Fallback.Exact, _ = fd["exact"].(string)
+				stored.Fallback.Prefix, _ = fd["prefix"].(string)
+				stored.Fallback.Suffix, _ = fd["suffix"].(string)
+				if v, ok := fd["position"]; ok && v != nil {
+					stored.Fallback.Position, _ = PyInt(v)
+				}
+			}
+			e, err = anchor.ElementNow(c.Text, stored)
+		} else {
+			e, err = anchor.ElementAt(c.Text, css)
+		}
 		if err != nil {
 			return Location{}, err
 		}

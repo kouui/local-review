@@ -70,6 +70,22 @@ func TestCommentsOnARenderedPage(t *testing.T) {
 	eq(t, a[elem.ID].Element, "")
 	eq(t, a[elem.ID].Text.Exact, "Enter the bill below.")
 
+	// A reference to it made into a comment (from the chat, say) brings its stored element: the
+	// new comment is on that element, not on the one that has its old path now.
+	f.Write("site/index.html", strings.Replace(page, "  <p>Enter", "  <p>New.</p>\n  <p>Enter", 1))
+	ref := map[string]any{"type": "html-element", "css": elem.Selector.Element.CSS, "tag": "p", "text": elem.Selector.Element.Text,
+		"fallback": map[string]any{"exact": "Enter the bill below.", "prefix": "<p>", "suffix": "</p>", "position": 169}}
+	again := f.add(at("Again", "site/index.html", "", ref))
+	eq(t, again.Selector.Element.CSS, "body > p:nth-of-type(3)")
+	eq(t, again.Selector.Element.Text, "Enter the bill below.")
+	// Its text grew: found by its fallback quote, then the paragraph around it.
+	f.Write("site/index.html", strings.Replace(page, "Enter the bill below.", "Enter the bill below. Then the tip.", 1))
+	eq(t, f.add(at("Grown", "site/index.html", "", ref)).Selector.Element.Text, "Enter the bill below. Then the tip.")
+	f.Write("site/index.html", strings.Replace(page, "  <p>Enter the bill below.</p>\n", "", 1))
+	if _, err := f.repo.AddComment(at("Gone", "site/index.html", "", ref)); err == nil {
+		t.Fatal("a comment on an element no longer in the file")
+	}
+
 	// Gone: outdated, with its text.
 	f.Write("site/index.html", strings.Replace(page, "  <p>Enter the bill below.</p>\n", "", 1))
 	contains(t, f.list(ListOptions{}), elem.ID+` · open · site/index.html body > p:nth-of-type(2) "Enter the bill below." (OUTDATED: that element has since changed or been removed)`+

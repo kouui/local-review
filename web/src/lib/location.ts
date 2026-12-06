@@ -107,7 +107,11 @@ export function requestAt(l: Location) {
   if (s.type === 'text-quote') {
     return { target, selector: { type: 'text-quote', exact: s.exact, prefix: s.prefix, suffix: s.suffix, position: s.position } };
   }
-  if (s.type === 'html-element') return { target, selector: { type: 'html-element', css: s.css } };
+  // An element goes whole: the server finds it as the file is now (another element may have its
+  // old path), by its tag and text, else its fallback quote.
+  if (s.type === 'html-element') {
+    return { target, selector: { type: 'html-element', css: s.css, tag: s.tag, text: s.text, ...(s.fallback ? { fallback: s.fallback } : {}) } };
+  }
   return { target, selector: { type: 'file' } };
 }
 

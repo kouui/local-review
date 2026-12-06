@@ -548,6 +548,37 @@ func ElementAt(src, css string) (*Element, error) {
 	if n == nil {
 		return nil, fmt.Errorf("no element at %s in the file (the page's scripts may have made it)", css)
 	}
+	return p.element(n), nil
+}
+
+// ElementNow finds a stored element in the page as it is now (as Find does: by its path, its
+// tag and text, else its fallback quote, then the element of that tag around it) and returns
+// the element's selector there.
+func ElementNow(src string, e *Element) (*Element, error) {
+	p := parsePage(src)
+	f, ok := p.findElement(e)
+	var n *html.Node
+	switch {
+	case ok && !f.ByText:
+		n = p.query(f.CSS)
+	case ok:
+		// Found by its text: the smallest element of its tag around that text.
+		for _, m := range p.order {
+			s, in := p.at[m]
+			if in && strings.EqualFold(m.Data, e.Tag) && s.from <= f.From && f.To <= s.to && (n == nil || s.to-s.from < p.at[n].to-p.at[n].from) {
+				n = m
+			}
+		}
+	}
+	if n == nil {
+		return nil, fmt.Errorf("the element at %s is no longer in the file", e.CSS)
+	}
+	return p.element(n), nil
+}
+
+// element is the selector of an element of the page.
+func (p *page) element(n *html.Node) *Element {
+	src := p.src
 	e := &Element{CSS: p.cssPath(n), Tag: n.Data, Text: p.fingerprint(n)}
 	s := p.at[n]
 	i, j := p.textIn(s.from, s.to)
@@ -568,7 +599,7 @@ func ElementAt(src, css string) (*Element, error) {
 			}
 		}
 	}
-	return e, nil
+	return e
 }
 
 func isSpace(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' }

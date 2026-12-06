@@ -116,6 +116,10 @@ describe('locations', () => {
     // A quote keeps the context that tells its occurrence apart, for the server to find it again.
     const q = comment('q', on('A.kt', null, 'worktree', { type: 'text-quote', exact: 'x', prefix: 'a ', suffix: ' b', position: 4 }));
     expect(requestAt(q).selector).toEqual({ type: 'text-quote', exact: 'x', prefix: 'a ', suffix: ' b', position: 4 });
+    // An element brings what finds it again, not only the path it had.
+    const fallback = { exact: 'Enter', prefix: '<p>', suffix: ' the bill', position: 40 };
+    const e = comment('e', on('i.html', null, 'worktree', { type: 'html-element', css: 'body > p', tag: 'p', text: 'Enter the bill', fallback }));
+    expect(requestAt(e).selector).toEqual({ type: 'html-element', css: 'body > p', tag: 'p', text: 'Enter the bill', fallback });
   });
 
   it('describe where they are', () => {
