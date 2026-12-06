@@ -37,6 +37,9 @@ import (
 	"github.com/kouui/local-review/internal/watch"
 )
 
+// maxWatchInterval is the longest watch poll, in seconds.
+const maxWatchInterval = 3600
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
@@ -153,6 +156,11 @@ func (c *cli) dispatch(a *args) error {
 		interval := 1.0
 		if v, ok := a.floats["interval"]; ok {
 			interval = v
+		}
+		// A zero or negative interval would poll in a tight loop, and a huge one overflows
+		// time.Duration into a negative; NaN fails both comparisons.
+		if !(interval > 0 && interval <= maxWatchInterval) {
+			return fmt.Errorf("--interval must be more than 0 and at most %d seconds", maxWatchInterval)
 		}
 		err := watch.Run(c.ctx, repo, c.stdout, a.flags["once"], time.Duration(interval*float64(time.Second)))
 		if err == nil && c.ctx.Err() != nil {

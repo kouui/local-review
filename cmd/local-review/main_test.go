@@ -135,6 +135,11 @@ func TestAgentCommands(t *testing.T) {
 	if r := run("", "reply", "c1", "-m", "  "); r.code != 1 || r.stderr != "local-review: reply message is empty\n" {
 		t.Fatalf("empty reply: %+v", r)
 	}
+	for _, iv := range []string{"0", "-1", "nan", "inf", "1e300", "3601"} {
+		if r := run("", "watch", "--interval", iv); r.code != 1 || r.stderr != "local-review: --interval must be more than 0 and at most 3600 seconds\n" {
+			t.Fatalf("watch --interval %s: %+v", iv, r)
+		}
+	}
 	if r := run("", "chat", "--working"); r.stdout != "chat: working\n" {
 		t.Fatalf("working: %+v", r)
 	}
