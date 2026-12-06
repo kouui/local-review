@@ -254,11 +254,14 @@ func (r *Repo) ResolveView(mode, base, branch string, stack *Stack, rev string) 
 
 // DiffView is a diff as the UI shows it.
 type DiffView struct {
-	Mode    string          `json:"mode"`
-	Base    string          `json:"base"`
-	Branch  *string         `json:"branch"`
-	OldRev  string          `json:"old_rev"`
-	NewTree string          `json:"new_tree"`
+	Mode    string  `json:"mode"`
+	Base    string  `json:"base"`
+	Branch  *string `json:"branch"`
+	OldRev  string  `json:"old_rev"`
+	NewTree string  `json:"new_tree"`
+	// NewRev is what the new side shows, as a comment target names it: "worktree" for the live
+	// files, or the commit (one commit's view; a stack branch that isn't checked out).
+	NewRev  string          `json:"new_rev"`
 	Label   string          `json:"label"`
 	Commits []string        `json:"commits"`
 	Files   []*git.FileDiff `json:"files"`
@@ -327,7 +330,13 @@ func (r *Repo) ComputeDiff(o DiffOptions) (*DiffView, error) {
 		f.Kind = kind(p)
 		f.Test = f.Kind == "tests"
 	}
-	view := &DiffView{Mode: o.Mode, Base: o.Base, OldRev: old, NewTree: tree, Label: label, Commits: commits, Files: files}
+	view := &DiffView{Mode: o.Mode, Base: o.Base, OldRev: old, NewTree: tree, NewRev: Worktree, Label: label, Commits: commits, Files: files}
+	switch {
+	case o.Mode == "commit":
+		_, view.NewRev, _ = r.resolveRef(o.Rev)
+	case o.Mode == "stack" && o.Branch != r.Git.Branch():
+		_, view.NewRev, _ = r.resolveRef(o.Branch)
+	}
 	if o.Mode == "stack" && o.Branch != "" {
 		view.Branch = &o.Branch
 	}

@@ -178,6 +178,12 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request) {
 		} else {
 			v, err = app.Repo.SnapshotFile(q["path"], q["rev"])
 		}
+	case p == "/api/anchors":
+		if q["path"] == "" {
+			err = errors.New("path is required")
+		} else {
+			v, err = app.Repo.Anchors(q["path"], q["rev"])
+		}
 	case p == "/api/revs":
 		v, err = app.Repo.RecentRevs()
 	case p == "/api/version":
