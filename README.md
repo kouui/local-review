@@ -85,4 +85,6 @@ make screenshots   # 重新生成 docs/ 里的截图
 scripts/smoke.sh   # 按上面“使用”一节，用构建出的二进制在示例仓库上跑一遍
 ```
 
+开发的工作方式（agent 分工、PR 和 review 的处理流程）见 [`docs/dev/workflow.md`](docs/dev/workflow.md)。
+
 发布：推送 `v*` tag 后，GitHub Actions 用 goreleaser 构建各平台的二进制并发布到 Releases。
