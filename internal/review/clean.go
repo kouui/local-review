@@ -1,0 +1,229 @@
+package review
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/kouui/local-review/internal/textutil"
+)
+
+// OrphanMinAge is how old a snapshot must be before it can be pruned: another worktree may be
+// mid-submit.
+const OrphanMinAge = time.Hour
+
+// SnapshotRef is a ref under refs/local-review/ (shared by all worktrees of a repository).
+type SnapshotRef struct {
+	Ref, ReviewID string
+	Time          int64 // committer date, unix seconds
+}
+
+// SnapshotRefs lists every snapshot ref.
+func (r *Repo) SnapshotRefs() ([]SnapshotRef, error) {
+	out, err := r.Git.Run("for-each-ref", "--format=%(refname) %(committerdate:unix)", "refs/local-review/")
+	if err != nil {
+		return nil, err
+	}
+	var refs []SnapshotRef
+	for _, line := range strings.Split(out, "\n") {
+		if line == "" {
+			continue
+		}
+		ref, ts := line, ""
+		if i := strings.LastIndex(line, " "); i >= 0 {
+			ref, ts = line[:i], line[i+1:]
+		}
+		t, _ := strconv.ParseInt(ts, 10, 64)
+		refs = append(refs, SnapshotRef{Ref: ref, ReviewID: ref[strings.LastIndex(ref, "/")+1:], Time: t})
+	}
+	return refs, nil
+}
+
+// referencedReviewIDs is the review ids still recorded in any worktree's state (the main
+// checkout and linked worktrees).
+func (r *Repo) referencedReviewIDs() (map[string]bool, error) {
+	common, err := r.run1("rev-parse", "--git-common-dir")
+	if err != nil {
+		return nil, err
+	}
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(r.Root(), common)
+	}
+	paths := []string{filepath.Join(common, "local-review", "state.json")}
+	more, _ := filepath.Glob(filepath.Join(common, "worktrees", "*", "local-review", "state.json"))
+	paths = append(paths, more...)
+	ids := map[string]bool{}
+	for _, p := range paths {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var st struct {
+			Reviews []struct {
+				ID string `json:"id"`
+			} `json:"reviews"`
+		}
+		if json.Unmarshal(data, &st) != nil {
+			continue
+		}
+		for _, rv := range st.Reviews {
+			ids[rv.ID] = true
+		}
+	}
+	return ids, nil
+}
+
+// PruneOrphans deletes snapshot refs no worktree refers to anymore (e.g. the worktree was
+// removed), once they are older than minAge. It returns the refs (that would be) removed.
+func (r *Repo) PruneOrphans(dryRun bool, minAge time.Duration) ([]string, error) {
+	keep, err := r.referencedReviewIDs()
+	if err != nil {
+		return nil, err
+	}
+	refs, err := r.SnapshotRefs()
+	if err != nil {
+		return nil, err
+	}
+	cutoff := float64(time.Now().UnixNano())/1e9 - minAge.Seconds()
+	removed := []string{}
+	for _, ref := range refs {
+		if !keep[ref.ReviewID] && float64(ref.Time) <= cutoff {
+			removed = append(removed, ref.Ref)
+		}
+	}
+	if !dryRun {
+		for _, ref := range removed {
+			r.Git.Try("update-ref", "-d", ref)
+		}
+	}
+	return removed, nil
+}
+
+// CleanOptions are clean's flags.
+type CleanOptions struct {
+	All, Force, DryRun bool
+}
+
+// Clean archives resolved threads (all threads with All) to archive.json and drops every
+// snapshot but the latest (all of them with All). It returns the line to print.
+func (r *Repo) Clean(o CleanOptions) (string, error) {
+	archivePath := r.Store.ArchivePath()
+	var dropped []*Comment
+	var dropReviews []ReviewRecord
+	body := func(st *State) error {
+		dropIDs := map[string]bool{}
+		if o.All {
+			pending := 0
+			for _, c := range st.Comments {
+				if c.Status == "draft" || c.Status == "open" {
+					pending++
+				}
+			}
+			if pending > 0 && !o.Force {
+				return fmt.Errorf("%d draft/open comment(s) would be discarded; pass --force to do it anyway", pending)
+			}
+			for _, c := range st.Comments {
+				dropIDs[c.ID] = true
+			}
+			dropReviews = append([]ReviewRecord{}, st.Reviews...)
+		} else {
+			for _, c := range st.Comments {
+				if c.Status == "resolved" {
+					dropIDs[c.ID] = true
+				}
+			}
+			// The latest snapshot stays so "Since last review" still works next session.
+			if len(st.Reviews) > 0 {
+				dropReviews = append([]ReviewRecord{}, st.Reviews[:len(st.Reviews)-1]...)
+			}
+		}
+		for _, c := range st.Comments {
+			if dropIDs[c.ID] {
+				dropped = append(dropped, c)
+			}
+		}
+		if o.DryRun {
+			return nil
+		}
+		if len(dropped) > 0 {
+			if err := appendArchive(archivePath, dropped); err != nil {
+				return err
+			}
+		}
+		dropRev := map[string]bool{}
+		for _, rv := range dropReviews {
+			r.Git.Try("update-ref", "-d", "refs/local-review/"+rv.ID)
+			dropRev[rv.ID] = true
+		}
+		comments := []*Comment{}
+		for _, c := range st.Comments {
+			if !dropIDs[c.ID] {
+				comments = append(comments, c)
+			}
+		}
+		reviews := []ReviewRecord{}
+		for _, rv := range st.Reviews {
+			if !dropRev[rv.ID] {
+				reviews = append(reviews, rv)
+			}
+		}
+		st.Comments, st.Reviews = comments, reviews
+		return nil
+	}
+	var err error
+	if o.DryRun {
+		err = r.Store.Read(body)
+	} else {
+		err = r.Store.Update(body)
+	}
+	if err != nil {
+		return "", err
+	}
+	orphans, err := r.PruneOrphans(o.DryRun, OrphanMinAge)
+	if err != nil {
+		return "", err
+	}
+	verb := "Removed"
+	if o.DryRun {
+		verb = "Would remove"
+	}
+	return fmt.Sprintf("%s %d thread(s) (archived to %s), %d old snapshot(s), %d orphaned snapshot(s).",
+		verb, len(dropped), archivePath, len(dropReviews), len(orphans)), nil
+}
+
+// appendArchive adds comments to archive.json. An archive that exists but can't be read is an
+// error, never overwritten.
+func appendArchive(path string, comments []*Comment) error {
+	archive := []json.RawMessage{}
+	data, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return fmt.Errorf("cannot read %s (%v); fix or move it, then run clean again", path, err)
+	default:
+		if err := json.Unmarshal(data, &archive); err != nil {
+			return fmt.Errorf("cannot read %s (%v); fix or move it, then run clean again", path, err)
+		}
+	}
+	at := Now()
+	for _, c := range comments {
+		cc := *c
+		cc.Annotation = nil
+		cc.ArchivedAt = at
+		raw, err := textutil.JSON(&cc)
+		if err != nil {
+			return err
+		}
+		archive = append(archive, raw)
+	}
+	out, err := textutil.JSONIndent(archive, "  ")
+	if err != nil {
+		return err
+	}
+	return writeAtomic(path, out)
+}

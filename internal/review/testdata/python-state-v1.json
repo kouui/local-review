@@ -1,0 +1,193 @@
+{
+  "version": 1,
+  "reviews": [
+    {
+      "id": "rb70b9c",
+      "submitted_at": "2026-12-06T06:39:37+00:00",
+      "snapshot": "2f5d8a4f41c97306c4f68df3160632649ccf7c2c",
+      "head": "debb354169d9b90c6839b0111f9082afea944937",
+      "comment_count": 4
+    }
+  ],
+  "comments": [
+    {
+      "status": "open",
+      "review_id": "rb70b9c",
+      "created_at": "2026-12-06T06:39:37+00:00",
+      "author": "reviewer",
+      "body": "Name this constant \u2014 \u00e9",
+      "replies": [
+        {
+          "author": "reviewer",
+          "body": "and a kdoc",
+          "at": "2026-12-06T06:39:37+00:00"
+        }
+      ],
+      "file": "Foo.kt",
+      "side": "new",
+      "anchor": {
+        "line": 6,
+        "line_text": "    return 42 // magic",
+        "before": [
+          "}",
+          "",
+          "fun b() {"
+        ],
+        "after": [
+          "}"
+        ]
+      },
+      "old_rev": null,
+      "head": "debb354169d9b90c6839b0111f9082afea944937",
+      "branch": null,
+      "id": "c578a4f",
+      "submitted_at": "2026-12-06T06:39:37+00:00"
+    },
+    {
+      "status": "open",
+      "review_id": "rb70b9c",
+      "created_at": "2026-12-06T06:39:37+00:00",
+      "author": "reviewer",
+      "body": "Inline b()",
+      "replies": [],
+      "file": "Foo.kt",
+      "side": "new",
+      "anchor": {
+        "line": 7,
+        "line_text": "}",
+        "before": [
+          "",
+          "fun b() {",
+          "    return 42 // magic"
+        ],
+        "after": [],
+        "span": 3,
+        "range_text": [
+          "fun b() {",
+          "    return 42 // magic",
+          "}"
+        ]
+      },
+      "old_rev": null,
+      "head": "debb354169d9b90c6839b0111f9082afea944937",
+      "branch": null,
+      "id": "caa4ed7",
+      "submitted_at": "2026-12-06T06:39:37+00:00"
+    },
+    {
+      "status": "resolved",
+      "review_id": "rb70b9c",
+      "created_at": "2026-12-06T06:39:37+00:00",
+      "author": "reviewer",
+      "body": "Why delete this?",
+      "replies": [
+        {
+          "author": "agent",
+          "body": "It was unused.",
+          "at": "2026-12-06T06:39:37+00:00"
+        }
+      ],
+      "file": "Gone.txt",
+      "side": "old",
+      "anchor": {
+        "line": 1,
+        "line_text": "old stuff",
+        "before": [],
+        "after": []
+      },
+      "old_rev": "a25f5accc43d15aacd19738341b66d2f85d747ed",
+      "head": "debb354169d9b90c6839b0111f9082afea944937",
+      "branch": null,
+      "id": "ced9881",
+      "submitted_at": "2026-12-06T06:39:37+00:00"
+    },
+    {
+      "id": "ce8aa69",
+      "status": "open",
+      "created_at": "2026-12-06T06:39:37+00:00",
+      "author": "reviewer",
+      "body": "Looks close.",
+      "replies": [],
+      "file": null,
+      "side": null,
+      "anchor": null,
+      "old_rev": null,
+      "head": "debb354169d9b90c6839b0111f9082afea944937",
+      "review_id": "rb70b9c",
+      "submitted_at": "2026-12-06T06:39:37+00:00"
+    },
+    {
+      "status": "draft",
+      "review_id": null,
+      "created_at": "2026-12-06T06:39:37+00:00",
+      "author": "reviewer",
+      "body": "a draft",
+      "replies": [],
+      "file": null,
+      "side": null,
+      "anchor": null,
+      "old_rev": null,
+      "head": "debb354169d9b90c6839b0111f9082afea944937",
+      "branch": null,
+      "id": "c6cb8c6"
+    }
+  ],
+  "chat": [
+    {
+      "author": "reviewer",
+      "body": "General question",
+      "at": "2026-12-06T06:39:37+00:00",
+      "branch": null,
+      "ref": null,
+      "id": "ma3aee5"
+    },
+    {
+      "author": "reviewer",
+      "body": "Why 42?",
+      "at": "2026-12-06T06:39:37+00:00",
+      "branch": null,
+      "ref": {
+        "file": "Foo.kt",
+        "side": "new",
+        "anchor": {
+          "line": 6,
+          "line_text": "    return 42 // magic",
+          "before": [
+            "}",
+            "",
+            "fun b() {"
+          ],
+          "after": [
+            "}"
+          ],
+          "span": 2,
+          "range_text": [
+            "fun b() {",
+            "    return 42 // magic"
+          ]
+        },
+        "old_rev": null,
+        "branch": null
+      },
+      "id": "mb0186d"
+    },
+    {
+      "id": "mb9cd22",
+      "author": "agent",
+      "body": "It's the answer.",
+      "at": "2026-12-06T06:39:37+00:00",
+      "suggestions": [
+        "Rename it"
+      ]
+    },
+    {
+      "author": "reviewer",
+      "body": "Rename it",
+      "at": "2026-12-06T06:39:37+00:00",
+      "branch": null,
+      "ref": null,
+      "id": "md269cf"
+    }
+  ],
+  "chat_working": "2026-12-06T06:39:37+00:00"
+}
