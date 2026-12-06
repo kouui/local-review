@@ -40,6 +40,53 @@ func (f *fixture) hash(p string) string {
 	return must[*FileContent](f.T.(*testing.T))(f.repo.SnapshotFile(p, "")).Hash
 }
 
+// intervening is a workspace where another writer (the agent) changes a file right after a save
+// wrote it: the first read after a WriteFile finds the other writer's text.
+type intervening struct {
+	workspace.Workspace
+	path, text string
+	wrote      bool
+}
+
+func (w *intervening) WriteFile(rel string, data []byte) error {
+	err := w.Workspace.WriteFile(rel, data)
+	w.wrote = err == nil
+	return err
+}
+
+func (w *intervening) ReadFileLimit(rel string, limit int64) ([]byte, int64, error) {
+	if w.wrote {
+		w.wrote = false
+		if err := w.Workspace.WriteFile(w.path, []byte(w.text)); err != nil {
+			return nil, 0, err
+		}
+	}
+	return w.Workspace.ReadFileLimit(rel, limit)
+}
+
+func TestSaveFileAnswersWithWhatItWrote(t *testing.T) {
+	f := setup(t)
+	other := "// the agent's edit\n" + testutil.FooV2
+	f.repo.WS = &intervening{Workspace: f.repo.WS, path: "Foo.kt", text: other}
+
+	edited := "// mine\n" + testutil.FooV2
+	fc := must[*FileContent](t)(f.repo.SaveFile("Foo.kt", f.hash("Foo.kt"), edited))
+	// The answer is the saved text and its hash, not the other writer's file.
+	eq(t, *fc.Text, edited)
+	eq(t, fc.Hash, blobID([]byte(edited)))
+	eq(t, fc.Size, int64(len(edited)))
+	if !fc.Editable {
+		t.Fatal("the saved file is not editable")
+	}
+	// So the editor's next save, from that hash, is a conflict: the agent's edit is kept.
+	_, err := f.repo.SaveFile("Foo.kt", fc.Hash, edited+"// more\n")
+	var conflict *ConflictError
+	if !errors.As(err, &conflict) || conflict.Hash != blobID([]byte(other)) {
+		t.Fatalf("save after another write: %v; want a conflict", err)
+	}
+	eq(t, f.read("Foo.kt"), other)
+}
+
 func TestSaveFileChecksTheHashAndMovesComments(t *testing.T) {
 	f := setup(t)
 	// Line 6 of Foo.kt is "    return 42 // magic"; a quote of "fun b"; and the same line at

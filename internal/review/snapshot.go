@@ -260,6 +260,11 @@ func (r *Repo) SnapshotFile(p, rev string) (*FileContent, error) {
 	if err != nil {
 		return nil, err
 	}
+	return fileContent(p, rev, data, size), nil
+}
+
+// fileContent describes a file's content as read (data nil, with the size, when too large).
+func fileContent(p, rev string, data []byte, size int64) *FileContent {
 	out := &FileContent{Path: p, Rev: rev, Size: size}
 	switch {
 	case data == nil && size > MaxFileSize:
@@ -274,7 +279,7 @@ func (r *Repo) SnapshotFile(p, rev string) (*FileContent, error) {
 	if !out.TooLarge {
 		out.Hash = blobID(data)
 	}
-	return out, nil
+	return out
 }
 
 // Anchors is where the comments about one file sit in its content at a revision (or in the

@@ -91,7 +91,7 @@ func (r *Repo) reanchor(st *State, p string, c *anchor.Content) bool {
 
 // SaveFile replaces a working-tree file's text, if the file is still the one the editor opened:
 // ifMatch is the blob id it had then (FileContent.Hash), or "*" for whatever is there now.
-// Comments on the file are re-anchored to the new text.
+// Comments on the file are re-anchored to the new text. It returns the content it wrote.
 func (r *Repo) SaveFile(p, ifMatch, text string) (*FileContent, error) {
 	p, err := workspace.Clean(p)
 	if err != nil {
@@ -122,7 +122,9 @@ func (r *Repo) SaveFile(p, ifMatch, text string) (*FileContent, error) {
 	if err != nil {
 		return nil, err
 	}
-	return r.SnapshotFile(p, "")
+	// What this save wrote, not a reread: another write may land once the lock is released, and
+	// its hash paired with this text would let the editor's next save overwrite it unseen.
+	return fileContent(p, "", []byte(text), int64(len(text))), nil
 }
 
 // CreateFile makes a new working-tree file (and the folders on the way) with text in it.
