@@ -3,6 +3,7 @@ package watch
 import (
 	"bytes"
 	"context"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -136,6 +137,50 @@ func TestReportsEveryEventOfABatchInOrder(t *testing.T) {
 	want := "local-review: review rnew001 submitted with 2 comment(s) in " + root + ". Run `local-review list`.\n" +
 		"local-review: reviewer replied on " + c.ID + " in " + root + ". Run `local-review list`.\n" +
 		"local-review: reviewer sent 2 chat message(s) in " + root + ". Run `local-review chat`.\n"
+	if out != want {
+		t.Fatalf("got %q\nwant %q", out, want)
+	}
+}
+
+// A version the watcher could not read is read again on the next poll, even when nothing else
+// writes the state in the meantime.
+func TestRetriesAVersionItCouldNotRead(t *testing.T) {
+	repo := setup(t)
+	path := repo.Store.StatePath()
+	if _, err := repo.AddComment(review.Data{"file": "Foo.kt", "side": "new", "line": 6, "body": "x"}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := repo.Submit("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	submitted, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, before, 0o666); err != nil { // the watcher starts before the submit
+		t.Fatal(err)
+	}
+	out := watchOnce(t, repo, func() {
+		// The submit lands unreadable at first (the watcher sees a new version and fails to
+		// load it), then becomes readable without the version changing.
+		if err := os.WriteFile(path, append(append([]byte{}, submitted...), "junk"...), 0o666); err != nil {
+			t.Error(err)
+		}
+		fi, _ := os.Stat(path)
+		time.Sleep(400 * time.Millisecond)
+		if err := os.WriteFile(path, submitted, 0o666); err != nil {
+			t.Error(err)
+		}
+		if err := os.Chtimes(path, fi.ModTime(), fi.ModTime()); err != nil {
+			t.Error(err)
+		}
+	})
+	want := "local-review: review " + r.ID + " submitted with 1 comment(s) in " + repo.Root() + ". Run `local-review list`.\n"
 	if out != want {
 		t.Fatalf("got %q\nwant %q", out, want)
 	}

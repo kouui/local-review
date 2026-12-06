@@ -71,11 +71,11 @@ func Run(ctx context.Context, repo *review.Repo, w io.Writer, once bool, interva
 		if v == last {
 			continue
 		}
-		last = v
 		st, err := store.Load()
 		if err != nil {
-			continue // caught mid-write by another writer; the next poll sees it
+			continue // unreadable for now: leave last alone so the next poll reads this version again
 		}
+		last = v
 		type event struct{ text, cmd string }
 		var events []event
 		for _, r := range st.Reviews {
