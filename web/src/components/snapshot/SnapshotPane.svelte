@@ -28,7 +28,9 @@
     const lines = new Map<number, Comment[]>();
     const outside: Comment[] = [];
     const a = snap.anchors;
-    if (!a || !content || a.path !== content.path) return { lines, outside };
+    // Only anchors worked out against the very content on screen: after a refresh (or an edit
+    // during the anchors' re-read) the old ones would put threads under other lines.
+    if (!a || !content || a.path !== content.path || a.hash !== content.hash) return { lines, outside };
     const byId = new Map(review.comments.map((c) => [c.id, c]));
     for (const x of a.comments) {
       const c = byId.get(x.id);
