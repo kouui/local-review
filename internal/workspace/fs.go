@@ -250,13 +250,19 @@ func (w *gitWorkspace) WriteFile(rel string, data []byte) error {
 	} else if !li.Mode().IsRegular() {
 		return ErrNotFile
 	}
-	f, err := e.dir.OpenFile(e.name, os.O_WRONLY|os.O_TRUNC, 0)
+	beforeWriteOpen()
+	// Opened without O_TRUNC: os.Root follows a link put in after the check to anything in the
+	// root (.git included), so nothing is changed until the descriptor is known to be the file.
+	f, err := e.dir.OpenFile(e.name, os.O_WRONLY, 0)
 	if err != nil {
 		return err
 	}
 	fi, err := f.Stat()
 	if err == nil {
 		err = sameNoLink(e.dir, e.name, fi)
+	}
+	if err == nil {
+		err = f.Truncate(0)
 	}
 	if err == nil {
 		_, err = f.Write(data)
@@ -444,6 +450,10 @@ func (w *gitWorkspace) MoveIn(src, rel string) error {
 
 // Stand-ins for tests, which can't put the two ends of a move on different disks.
 var rename, removeAll = os.Rename, os.RemoveAll
+
+// beforeWriteOpen runs in WriteFile between the check of the entry and its opening, for tests
+// that swap the entry there.
+var beforeWriteOpen = func() {}
 
 // move renames src to dst, or copies and removes it when they are on different disks (the
 // state directory of a linked worktree may be on another one). A copy that fails is removed; a

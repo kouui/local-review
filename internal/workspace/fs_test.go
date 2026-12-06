@@ -337,3 +337,25 @@ func TestMoveAcrossDisksKeepsACompleteCopy(t *testing.T) {
 		t.Errorf("the copy wasn't kept: %v", got)
 	}
 }
+
+func TestWriteFileSwappedForALinkChangesNothing(t *testing.T) {
+	// A file replaced with a link into .git after WriteFile checked it: os.Root lets the open
+	// follow the link, so the write must not touch what it leads to before it is refused.
+	ws, root, _ := fsFixture(t)
+	t.Cleanup(func() { beforeWriteOpen = func() {} })
+	beforeWriteOpen = func() {
+		p := filepath.Join(root, "a.txt")
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(".git/config", p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ws.WriteFile("a.txt", []byte("new\n")); !errors.Is(err, ErrChanged) {
+		t.Errorf("writing a file swapped for a link: %v; want ErrChanged", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(root, ".git", "config")); err != nil || string(data) != "[core]\n" {
+		t.Errorf(".git/config is now %q (%v)", data, err)
+	}
+}
