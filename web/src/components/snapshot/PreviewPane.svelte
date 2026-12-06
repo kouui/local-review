@@ -121,7 +121,8 @@
     }, 1600);
   }
 
-  // A click on a card (not on its buttons or boxes) shows its comment on the page.
+  // A click on a card (not on its buttons or boxes) shows its comment on the page, as its number's
+  // button does.
   function cardClick(e: MouseEvent, id: string) {
     if ((e.target as HTMLElement).closest('button, a, textarea, input, [data-form]')) return;
     send({ type: 'focus', id });
@@ -173,7 +174,10 @@
     {#each items as { c, at }, k (c.id)}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div class="card" class:flash={flashed === c.id} data-card={c.id} onclick={(e) => cardClick(e, c.id)}>
-        <span class="num" class:off={!at.element && !at.text} class:draft={c.status === 'draft'}>{k + 1}</span>
+        <!-- The card's own button, for the keyboard and screen readers; a click elsewhere on the card does the same. -->
+        <button class="num" class:off={!at.element && !at.text} class:draft={c.status === 'draft'} disabled={!at.element && !at.text}
+                aria-label={t('preview.show', { n: k + 1 })} title={t('preview.show', { n: k + 1 })} data-testid="card-show"
+                onclick={() => send({ type: 'focus', id: c.id })}>{k + 1}</button>
         {#if missing.includes(c.id)}<span class="hint missing">{t('preview.notOnPage')}</span>{/if}
         <Thread {c} showLoc />
       </div>
@@ -192,8 +196,10 @@
   .card { position: relative; padding-left: 28px; cursor: pointer; border-radius: 8px; }
   .card.flash { animation: flash .5s ease-in-out 3; }
   @keyframes flash { 50% { background: rgba(255, 140, 0, .25); } }
-  .num { position: absolute; left: 0; top: 10px; min-width: 22px; height: 20px; padding: 0 5px; border-radius: 10px; background: #d4a72c;
-         color: #fff; font-size: 11px; font-weight: 600; line-height: 20px; text-align: center; }
+  .num { position: absolute; left: 0; top: 10px; min-width: 22px; height: 20px; padding: 0 5px; border: none; border-radius: 10px;
+         background: #d4a72c; color: #fff; font-size: 11px; font-weight: 600; line-height: 20px; text-align: center; cursor: pointer; }
+  .num:disabled { cursor: default; }
+  .num:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .num.draft { background: var(--draft); }
   .num.off { background: var(--faint); }
   .missing { display: block; margin-top: 6px; }

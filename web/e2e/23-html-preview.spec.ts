@@ -151,6 +151,12 @@ test('the page renders with its CSS, image and script, and takes element comment
   await expect(mark(frame, id)).toHaveClass(/flash/);
   await frame.locator(`local-review-layer [data-badge="${id}"]`).click();
   await expect(card(page, id)).toHaveClass(/flash/);
+  // The card's number is a button, for the keyboard.
+  await expect(mark(frame, id)).not.toHaveClass(/flash/);
+  const show = card(page, id).getByRole('button', { name: '在页面上显示评论 1' });
+  await show.focus();
+  await page.keyboard.press('Enter');
+  await expect(mark(frame, id)).toHaveClass(/flash/);
 });
 
 test('selected text takes a comment, and is highlighted on the page', async ({ page }) => {
