@@ -31,6 +31,7 @@ func start(t *testing.T) *env {
 	fx.Write("site/index.html", "<!doctype html>\n<html><head><link rel=stylesheet href=css/a.css></head><body><p>hi</p></body></html>\n")
 	fx.Write("site/css/a.css", "p { color: red }\n")
 	fx.Write("site/img/dot.png", "\x89PNG\r\n\x1a\n")
+	fx.Write("site/img/dot.svg", `<svg xmlns="http://www.w3.org/2000/svg"><script>parent.x = 1</script></svg>`+"\n")
 	fx.Write("site/app.js", "document.body.dataset.ran = 1\n")
 	fx.Write("site/notes.TXT", "notes\n")
 	fx.Write(".gitignore", ".env\n")
@@ -114,6 +115,17 @@ func TestServesTheFilesOfAWorktreeOrACommit(t *testing.T) {
 	}
 	if _, b, _ := e.get("/" + id + "/" + e.head + "/nojs/site/"); strings.Contains(b, m[1]) {
 		t.Fatal("a nonce was used twice")
+	}
+	// Other documents run no script at all without the page's scripts: an SVG opened from a
+	// page, say, would be on the page's origin.
+	for _, p := range []string{"site/img/dot.svg", "site/css/a.css", "site/notes.TXT"} {
+		_, _, h := e.get("/" + id + "/worktree/nojs/" + p)
+		if csp := h.Get("Content-Security-Policy"); csp != "frame-ancestors 'self' "+ui+"; script-src 'none'; object-src 'none'" {
+			t.Errorf("nojs %s: CSP %s", p, csp)
+		}
+		if _, _, h := e.get("/" + id + "/worktree/js/" + p); h.Get("Content-Security-Policy") != "frame-ancestors 'self' "+ui {
+			t.Errorf("js %s: CSP %s", p, h.Get("Content-Security-Policy"))
+		}
 	}
 }
 

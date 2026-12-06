@@ -5,7 +5,8 @@
 // postMessage, checking origins both ways.
 //
 // URLs are /<worktree id>/<rev>/<js|nojs>/<path>: rev is "worktree" or a full commit sha, and
-// nojs forbids the page's own scripts with a CSP that lets only the annotation script run. Paths
+// nojs forbids the page's own scripts with a CSP that lets only the annotation script run, and
+// forbids any script in the other files it serves. Paths
 // in a page that are relative to it stay under the same worktree, revision and mode.
 package preview
 
@@ -86,12 +87,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctype := contentType(rel, data)
 	h := w.Header()
 	csp := "frame-ancestors 'self' " + strings.Join(s.Origins, " ")
+	scripts := "'none'"
 	if strings.HasPrefix(ctype, "text/html") {
 		nonce := newNonce()
 		data = s.inject(data, nonce)
-		if mode == "nojs" {
-			csp += fmt.Sprintf("; script-src 'nonce-%s'; object-src 'none'", nonce)
-		}
+		scripts = fmt.Sprintf("'nonce-%s'", nonce)
+	}
+	// Without the page's scripts, no script runs but the annotation script: not in the page, and
+	// not in any other document opened from this mode either (an SVG, an XML file with a
+	// stylesheet), which would be on the same origin as the page.
+	if mode == "nojs" {
+		csp += "; script-src " + scripts + "; object-src 'none'"
 	}
 	h.Set("Content-Type", ctype)
 	h.Set("Content-Length", strconv.Itoa(len(data)))
