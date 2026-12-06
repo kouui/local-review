@@ -4,7 +4,8 @@
 #     interpreter by name (`git grep` for it finds nothing);
 #   - docs/ holds nothing stale: each file in it is named by a tracked file outside docs/ (the
 #     README, a test or a script), web/dist aside;
-#   - the README is short (scripts/smoke.sh checks that it runs every command the README shows).
+#   - the README is short (scripts/smoke.sh checks that it runs every command the README shows);
+#   - scripts/smoke.sh records each process it starts in the background for its cleanup to stop.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -29,6 +30,13 @@ done < <(git ls-files -- docs/)
 lines=$(wc -l < README.md) bytes=$(wc -c < README.md)
 if [ "$lines" -gt 105 ] || [ "$bytes" -gt 11098 ]; then
   echo "check-repo: README.md has $lines lines, $bytes bytes; keep it to 105 lines and 11098 bytes" >&2; fail=1
+fi
+
+# Each process scripts/smoke.sh starts in the background is recorded in pids on the next line,
+# so that its cleanup stops it on every way out (a failed step exits through set -e).
+if ! awk 'bg { if ($0 != "pids+=($!)") { print FILENAME ":" bg ": " start; bad = 1 }; bg = 0 }
+          /[^&]&$/ { bg = FNR; start = $0 } END { exit bad }' scripts/smoke.sh; then
+  echo "check-repo: the lines above start a background process that cleanup does not stop (add pids+=(\$!) after it)" >&2; fail=1
 fi
 
 [ "$fail" = 0 ] && echo "check-repo: OK"

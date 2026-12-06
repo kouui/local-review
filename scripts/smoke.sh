@@ -141,11 +141,14 @@ expect "$(local-review chat)" "(0 unanswered)" "chat after the answer"
 
 step "local-review watch --once"
 (PATH="$work/path" exec "$work/bin/local-review" watch --once) > "$work/once.log" 2>&1 &
+pids+=($!)
 once=$!
 sleep 0.5
 post /api/chat '{"body":"Thanks!"}' >/dev/null
 for _ in $(seq 100); do kill -0 "$once" 2>/dev/null || break; sleep 0.1; done
-kill -0 "$once" 2>/dev/null && { kill "$once"; fail "watch --once did not exit after an event"; }
+kill -0 "$once" 2>/dev/null && fail "watch --once did not exit after an event"
+# It has exited: cleanup no longer needs to stop it (and must not signal its pid once reaped).
+unset 'pids[-1]'
 wait "$once" || fail "watch --once failed"
 expect "$(cat "$work/once.log")" "reviewer sent 1 chat message(s)" "watch --once"
 cat "$work/once.log"
