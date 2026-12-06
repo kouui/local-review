@@ -122,15 +122,17 @@ func QuoteAt(text, exact string, position int) (*Quote, error) {
 	if exact == "" {
 		return nil, errors.New("the quote is empty")
 	}
-	var best, bestDist = -1, 0
+	best, bestRune, bestDist := -1, 0, 0
+	runeAt, runeOff := 0, 0 // character offset of byte offset runeAt, counted incrementally
 	for _, at := range occurrences(text, exact) {
-		if position < 0 {
-			best = at
-			break
-		}
-		d := abs(utf8.RuneCountInString(text[:at]) - position)
+		runeOff += utf8.RuneCountInString(text[runeAt:at])
+		runeAt = at
+		d := abs(runeOff - position)
 		if best < 0 || d < bestDist {
-			best, bestDist = at, d
+			best, bestRune, bestDist = at, runeOff, d
+		}
+		if position < 0 {
+			break
 		}
 	}
 	if best < 0 {
@@ -141,7 +143,7 @@ func QuoteAt(text, exact string, position int) (*Quote, error) {
 		Exact:    exact,
 		Prefix:   lastRunes(text[:best], QuoteContext),
 		Suffix:   firstRunes(text[end:], QuoteContext),
-		Position: utf8.RuneCountInString(text[:best]),
+		Position: bestRune,
 	}, nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 const kt = `fun a() {
@@ -121,6 +122,20 @@ func TestQuoteAtStoresTheChosenOccurrence(t *testing.T) {
 		if _, err := QuoteAt(text, exact, 0); err == nil {
 			t.Fatalf("accepted %q", exact)
 		}
+	}
+}
+
+// A quote that occurs very often (a one-letter selection in a big file) is found in linear time:
+// the characters before each occurrence are counted once, not again for every occurrence.
+func TestQuoteAtManyOccurrences(t *testing.T) {
+	text := strings.Repeat("é", 300_000)
+	start := time.Now()
+	q, err := QuoteAt(text, "é", 299_990)
+	if err != nil || q.Position != 299_990 {
+		t.Fatalf("got %+v, %v", q, err)
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("took %v", took)
 	}
 }
 
