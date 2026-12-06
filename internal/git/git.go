@@ -135,6 +135,12 @@ func (r *Repo) SnapshotTree() (string, error) {
 		if err := os.WriteFile(tmpPath, data, 0o600); err != nil {
 			return "", err
 		}
+		// Keep the index's own mtime: git trusts the cached stat data of a file that is older
+		// than the index, so a fresh copy would hide a same-size edit made in the same second
+		// as the last index write ("racy git").
+		if fi, err := os.Stat(index); err == nil {
+			os.Chtimes(tmpPath, fi.ModTime(), fi.ModTime())
+		}
 	} else {
 		os.Remove(tmpPath)
 	}
