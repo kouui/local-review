@@ -212,3 +212,15 @@ func TestParseArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestVersionNeedsNoRepository(t *testing.T) {
+	r := cmd(t, context.Background(), "", "-C", t.TempDir(), "version")
+	if r.code != 0 || !strings.HasPrefix(r.stdout, "local-review ") || r.stderr != "" {
+		t.Fatalf("version: %+v", r)
+	}
+	version = "v1.2.3"
+	defer func() { version = "" }()
+	if r := cmd(t, context.Background(), "", "version"); r.stdout != "local-review v1.2.3\n" {
+		t.Fatalf("version with a release version: %+v", r)
+	}
+}
