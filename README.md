@@ -47,6 +47,15 @@ Comment in the Snapshot view as in the diff: hover a line and click **+**, drag 
 
 ![Snapshot: the working tree's files in a tree on the left, one file shown read-only on the right](docs/snapshot.png)
 
+**HTML preview.** An `.html` / `.htm` file in the Snapshot view is shown **rendered** (switch to **Source** for its code), with its threads as numbered cards beside the page:
+
+- **Pick element**: the element under the mouse is outlined; click one to comment on it, and step to its **parent** or **child** before you add the comment. **Select text**: select some text on the page and click the **Comment** button that appears. Both go through the same draft → Submit flow (or **Ask in chat**).
+- Comments are drawn on the page with their number; click a card to scroll to its place on the page, or a number on the page to find its card. In **Source**, the same threads are shown, an element's under the lines of the element.
+- **Page JS** (on by default) runs the page's own scripts; turned off, a CSP lets only the annotation script run.
+- An older revision's page is a read-only preview.
+
+The page comes from a second server on another loopback port (its own origin), which serves only the worktree's files (or a commit's) with their real types, so a page's CSS, images and scripts load by relative path. It has no API, refuses paths and symlinks that leave the worktree, and doesn't serve git-ignored files or `.git`; the review server sends no CORS headers, so the page can't reach the review API. The UI and the page's annotation script talk with `postMessage`, each checking the other's origin.
+
 ### Views
 - **All commits vs base**: merge-base(base, HEAD) → working tree. The final result, including uncommitted and untracked files.
 - **One commit at a time**: each commit the branch adds to the base, oldest first, against its parent. Step with the ‹ › buttons or the `[` and `]` keys. Committed content only, so uncommitted and untracked files don't appear.
@@ -101,7 +110,7 @@ git config --add local-review.code 'app/src/main/res/raw/rules.js'
 
 Statuses: `draft` → `open` → `replied` (agent answered) / `addressed` (agent changed code) → `resolved`.
 
-`local-review list` names where each comment is: `path:12-15` (lines, where they are now), `path (file)` (the whole file), `path "quote…"` (a text quote), followed by `@<commit>` for a comment on a commit's file. `list --json` gives each comment's `target` and `selector` as well; its format is described by the JSON Schema [`docs/schema/comments-v2.schema.json`](docs/schema/comments-v2.schema.json).
+`local-review list` names where each comment is: `path:12-15` (lines, where they are now), `path (file)` (the whole file), `path "quote…"` (a text quote), `index.html body > main > p.lead "its text…"` (an element of a page, by its CSS path now), followed by `@<commit>` for a comment on a commit's file. `list --json` gives each comment's `target` and `selector` as well; its format is described by the JSON Schema [`docs/schema/comments-v2.schema.json`](docs/schema/comments-v2.schema.json).
 
 ### Chat
 **Chat** (header, or `c`) opens a panel on the right for talking to the agent about the changes. It replaces general (file-less) review comments: messages go to the agent as soon as you send them, with no draft or Submit step, and nothing needs resolving. ↩ sends, ⇧↩ adds a line.
@@ -136,8 +145,8 @@ Each comment has a **target**, the file and revision it's on (`worktree`, or a c
 
 - **Lines** (`lines`): stores its lines' text plus 3 lines of context either side. When the file changes, the comment follows its lines to the new position. If the lines themselves changed, the comment is marked **outdated** and shows its original context.
 - **Whole file** (`file`): never outdated while the file exists; outdated once it's deleted.
-- **Text quote** (`text-quote`): an exact piece of text, which may span lines, with the text just before and after it. It's found again by exact match; when the text appears several times, the surrounding text and then the nearest to its old position decide. If the text is gone, the comment is outdated and shows the quote. The UI shows these comments but doesn't create them yet (they can be made through the API).
-- **HTML element** (`html-element`): reserved for the HTML preview; refused for now.
+- **Text quote** (`text-quote`): an exact piece of text, which may span lines, with the text just before and after it. It's found again by exact match; when the text appears several times, the surrounding text and then the nearest to its old position decide. If the text is gone, the comment is outdated and shows the quote. Text selected in the HTML preview is stored as the quote of its source (markup and character references included).
+- **HTML element** (`html-element`): an element of a rendered page: its CSS path (by `#id` when unique, else tag with a class or `:nth-of-type`), tag, text, and a quote of the start of its text. The server finds it again (so `list` needs no browser): by its path while the element there has the same tag and text; else by its tag and text (it moved, or its attributes changed); else, when its text changed, by that quote; otherwise it's outdated. Its lines are those of the element in the source.
 
 A commit's files never change, so comments on a commit never move or go outdated; `list` marks them `@<commit>`. Each display places comments against the exact content it shows (the server's `/api/anchors` for the Snapshot view), so a comment is never drawn on lines it wasn't made on.
 
