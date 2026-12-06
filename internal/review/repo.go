@@ -11,7 +11,6 @@ import (
 
 	"github.com/kouui/local-review/internal/git"
 	"github.com/kouui/local-review/internal/kinds"
-	"github.com/kouui/local-review/internal/textutil"
 	"github.com/kouui/local-review/internal/workspace"
 )
 
@@ -45,24 +44,6 @@ func New(ws workspace.Workspace) (*Repo, error) {
 
 // Root is the worktree's top-level directory.
 func (r *Repo) Root() string { return r.WS.Root() }
-
-// WorkingFileLines is a file's current content in the working tree.
-func (r *Repo) WorkingFileLines(path string) ([]string, bool) {
-	data, err := r.WS.ReadFile(path)
-	if err != nil {
-		return nil, false
-	}
-	return textutil.SplitLines(textutil.DecodeUTF8(data)), true
-}
-
-// BranchFileLines is a file as a review of branch sees it: the working tree when that branch is
-// checked out (so uncommitted edits count), otherwise the branch's committed content.
-func (r *Repo) BranchFileLines(branch, path string) ([]string, bool) {
-	if branch == "" || branch == r.Git.Branch() {
-		return r.WorkingFileLines(path)
-	}
-	return r.Git.RevFileLines(branch, path)
-}
 
 // Classifier reads the repo's kind overrides from git config.
 func (r *Repo) Classifier() kinds.Classifier {

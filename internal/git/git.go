@@ -172,18 +172,18 @@ func (r *Repo) PinSnapshot(tree, name string) (string, error) {
 	return commit, nil
 }
 
-// RevFileLines is a file's lines at a revision, or ok=false when it doesn't exist there. The
-// revision is verified first, so a caller can pass one straight from a request.
-func (r *Repo) RevFileLines(rev, path string) (lines []string, ok bool) {
+// RevFileText is a file's content at a revision, decoded as UTF-8, or ok=false when it doesn't
+// exist there. The revision is verified first, so a caller can pass one straight from a request.
+func (r *Repo) RevFileText(rev, path string) (text string, ok bool) {
 	tree := r.Object(rev + "^{tree}")
 	if tree == "" {
-		return nil, false
+		return "", false
 	}
 	out, _, err := run(r.Root, nil, "show", tree+":"+path)
 	if err != nil {
-		return nil, false
+		return "", false
 	}
-	return textutil.SplitLines(out), true
+	return out, true
 }
 
 // runBytes runs git in the worktree root and returns its raw stdout.

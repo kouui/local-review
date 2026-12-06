@@ -28,25 +28,58 @@ func linesLabel(start, end *int) string {
 
 func ip(v int) *int { return &v }
 
-// describe is where a comment or chat reference points, for the agent.
+// quoteLabel is a quote as list shows it: on one line, cut to 40 characters, in double quotes.
+func quoteLabel(exact string) string {
+	q := strings.Join(textutil.Fields(exact), " ")
+	if r := []rune(q); len(r) > 40 {
+		q = textutil.Rstrip(string(r[:40])) + "…"
+	}
+	return `"` + q + `"`
+}
+
+// describe is where a comment or chat reference points, for the agent: "Foo.kt:7-9", "Foo.kt
+// (file)", `Foo.kt "a quote…"`, with "@<rev>" for a commit's file and the original lines of a
+// line comment whose code changed. Line comments read exactly as they did before comments could
+// point at anything else.
 func describe(loc *Location, branch string, ann *Annotation) string {
 	prefix := ""
 	if branch != "" {
 		prefix = "[" + branch + "] "
 	}
-	if loc.File == nil || *loc.File == "" {
+	if loc.Type() == "" {
 		return prefix + "(general review comment)"
 	}
 	if ann == nil {
 		ann = &Annotation{}
 	}
-	a := loc.Anchor
+	file := loc.Target.Path
+	at := ""
+	if loc.Pinned() {
+		at = " @" + textutil.Prefix(loc.Target.Rev, 8)
+	}
+	sel := loc.Selector
+	switch sel.Type {
+	case anchor.TypeFile:
+		if ann.Outdated {
+			return prefix + fmt.Sprintf("%s (file; OUTDATED: the file has since been deleted)", file)
+		}
+		return prefix + fmt.Sprintf("%s (file)%s", file, at)
+	case anchor.TypeTextQuote:
+		q := quoteLabel(sel.Quote.Exact)
+		if ann.Outdated {
+			return prefix + fmt.Sprintf("%s %s (OUTDATED: that text has since changed)", file, q)
+		}
+		return prefix + fmt.Sprintf("%s %s%s", file, q, at)
+	case anchor.TypeLines:
+	default:
+		return prefix + fmt.Sprintf("%s (%s)%s", file, sel.Type, at)
+	}
+	a := sel.Anchor
 	original := linesLabel(ip(a.Line-a.Lines()+1), ip(a.Line))
-	file := *loc.File
-	if loc.Side != nil && *loc.Side == "old" {
+	if loc.OldSide() {
 		rev := ""
-		if loc.OldRev != nil {
-			rev = textutil.Prefix(*loc.OldRev, 8)
+		if loc.Pinned() {
+			rev = textutil.Prefix(loc.Target.Rev, 8)
 		}
 		return prefix + fmt.Sprintf("%s:%s (deleted/old line, at %s)", file, original, rev)
 	}
@@ -57,43 +90,19 @@ func describe(loc *Location, branch string, ann *Annotation) string {
 		}
 		return prefix + fmt.Sprintf("%s (OUTDATED: originally %s %s; that code has since changed)", file, what, original)
 	}
-	return prefix + fmt.Sprintf("%s:%s", file, linesLabel(ann.CurrentStart, ann.CurrentLine))
+	return prefix + fmt.Sprintf("%s:%s%s", file, linesLabel(ann.CurrentStart, ann.CurrentLine), at)
 }
 
 // Location describes a comment's position for the agent, e.g. "[s1] Foo.kt:7-9".
 func (c *Comment) Describe() string { return describe(&c.Location, c.Branch.Get(), c.Annotation) }
 
-// excerpt is the code around an anchored location, with line numbers and a marker on each
-// commented line.
-func (r *Repo) excerpt(loc *Location, branch string, ann *Annotation) string {
-	a := loc.Anchor
-	n := a.Lines()
-	type row struct {
-		n int
-		s string
-	}
-	var rows []row
-	var at int
-	if loc.Side != nil && *loc.Side == "new" && ann != nil && ann.CurrentLine != nil && *ann.CurrentLine != 0 {
-		lines, _ := r.BranchFileLines(branch, *loc.File)
-		at = *ann.CurrentLine
-		start := max(1, at-n+1-anchor.ContextLines)
-		for i := start; i <= min(len(lines), at+anchor.ContextLines); i++ {
-			rows = append(rows, row{i, lines[i-1]})
-		}
-	} else {
-		at = a.Line
-		// The stored context sits around the last line; a range carries its own text for the rest.
-		head := a.Before
-		if n > 1 {
-			head = a.RangeText[:max(0, len(a.RangeText)-1)]
-		}
-		seq := append(append(append([]string{}, head...), a.LineText), a.After...)
-		first := at - len(head)
-		for k, s := range seq {
-			rows = append(rows, row{first + k, s})
-		}
-	}
+type excerptRow struct {
+	n int
+	s string
+}
+
+// numbered prints rows with their line numbers, marking lines at-n+1..at.
+func numbered(rows []excerptRow, at, n int) string {
 	width := 1
 	if len(rows) > 0 {
 		width = len(strconv.Itoa(rows[len(rows)-1].n))
@@ -107,6 +116,71 @@ func (r *Repo) excerpt(loc *Location, branch string, ann *Annotation) string {
 		out[k] = fmt.Sprintf("%s %*d | %s", mark, width, rw.n, rw.s)
 	}
 	return strings.Join(out, "\n")
+}
+
+// around is lines start..end of a file with ContextLines either side.
+func around(lines []string, start, end int) []excerptRow {
+	var rows []excerptRow
+	for i := max(1, start-anchor.ContextLines); i <= min(len(lines), end+anchor.ContextLines); i++ {
+		rows = append(rows, excerptRow{i, lines[i-1]})
+	}
+	return rows
+}
+
+// excerpt is the code around a location, with line numbers and a marker on each line it covers;
+// "" for a whole file.
+func (r *Repo) excerpt(loc *Location, branch string, ann *Annotation) string {
+	found := ann != nil && !ann.Outdated && ann.CurrentLine != nil && *ann.CurrentLine != 0
+	switch loc.Type() {
+	case anchor.TypeLines:
+	case anchor.TypeTextQuote:
+		if !found {
+			out := []string{}
+			for _, l := range strings.Split(loc.Selector.Quote.Exact, "\n") {
+				out = append(out, "> "+l)
+			}
+			return strings.Join(out, "\n")
+		}
+		c := r.fileContent(branch, loc.Target.Rev, loc.Target.Path)
+		if c == nil {
+			return ""
+		}
+		end := *ann.CurrentLine
+		start := end
+		if ann.CurrentStart != nil {
+			start = *ann.CurrentStart
+		}
+		return numbered(around(c.Lines, start, end), end, end-start+1)
+	default:
+		return ""
+	}
+	a := loc.Selector.Anchor
+	n := a.Lines()
+	var rows []excerptRow
+	var at int
+	// The file itself where it can change, or where it is at a commit; the stored context on the
+	// old side of a diff (as list always showed it).
+	if found && !loc.OldSide() {
+		var lines []string
+		if c := r.fileContent(branch, loc.Target.Rev, loc.Target.Path); c != nil {
+			lines = c.Lines
+		}
+		at = *ann.CurrentLine
+		rows = around(lines, at-n+1, at)
+	} else {
+		at = a.Line
+		// The stored context sits around the last line; a range carries its own text for the rest.
+		head := a.Before
+		if n > 1 {
+			head = a.RangeText[:max(0, len(a.RangeText)-1)]
+		}
+		seq := append(append(append([]string{}, head...), a.LineText), a.After...)
+		first := at - len(head)
+		for k, s := range seq {
+			rows = append(rows, excerptRow{first + k, s})
+		}
+	}
+	return numbered(rows, at, n)
 }
 
 // ListOptions are list's flags.
@@ -142,11 +216,11 @@ func (r *Repo) List(w io.Writer, o ListOptions) error {
 		if x, y := a.Branch.Get(), b.Branch.Get(); x != y {
 			return x < y
 		}
-		af, bf := a.File != nil, b.File != nil
+		af, bf := a.Target != nil, b.Target != nil
 		if af != bf {
 			return !af
 		}
-		if x, y := deref(a.File), deref(b.File); x != y {
+		if x, y := a.Path(), b.Path(); x != y {
 			return x < y
 		}
 		return curLine(a) < curLine(b)
@@ -178,10 +252,10 @@ func (r *Repo) List(w io.Writer, o ListOptions) error {
 	kindOf := r.Classifier()
 	labels := map[string]string{"tests": " · test", "project": " · project", "resources": " · resource"}
 	for _, c := range sel {
-		kind := labels[kindOf(deref(c.File))]
+		kind := labels[kindOf(c.Path())]
 		fmt.Fprintf(w, "## %s · %s · %s%s\n\n", c.ID, c.Status, c.Describe(), kind)
-		if deref(c.File) != "" {
-			fmt.Fprintf(w, "```\n%s\n```\n\n", r.excerpt(&c.Location, c.Branch.Get(), c.Annotation))
+		if ex := r.excerpt(&c.Location, c.Branch.Get(), c.Annotation); ex != "" {
+			fmt.Fprintf(w, "```\n%s\n```\n\n", ex)
 		}
 		fmt.Fprintf(w, "**%s:** %s\n\n", c.Author, c.Body)
 		for _, rp := range c.Replies {
@@ -189,13 +263,6 @@ func (r *Repo) List(w io.Writer, o ListOptions) error {
 		}
 	}
 	return nil
-}
-
-func deref(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
 }
 
 func curLine(c *Comment) int {
@@ -317,7 +384,9 @@ func (r *Repo) ShowChat(w io.Writer, o ChatOptions) error {
 			if !ref.Branch.Present {
 				branch = m.Branch.Get()
 			}
-			fmt.Fprintf(w, "```\n%s\n```\n\n", r.excerpt(&ref.Location, branch, ref.Annotation))
+			if ex := r.excerpt(&ref.Location, branch, ref.Annotation); ex != "" {
+				fmt.Fprintf(w, "```\n%s\n```\n\n", ex)
+			}
 		}
 		fmt.Fprint(w, m.Body+"\n\n")
 		if m.Suggestions != nil && len(*m.Suggestions) > 0 {

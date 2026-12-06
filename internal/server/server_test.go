@@ -112,7 +112,7 @@ func TestHTTPGuards(t *testing.T) {
 		t.Fatalf("comment: %d %v", code, c)
 	}
 	code, m := e.post("/api/chat", `{"body": "hello", "ref": {"file": "Foo.kt", "side": "new", "line": 6}}`)
-	if code != 200 || m["ref"].(map[string]any)["anchor"].(map[string]any)["line_text"] != "    return 42 // magic" {
+	if code != 200 || m["ref"].(map[string]any)["selector"].(map[string]any)["line_text"] != "    return 42 // magic" {
 		t.Fatalf("chat: %d %v", code, m)
 	}
 	_, payload := e.get("/api/comments")

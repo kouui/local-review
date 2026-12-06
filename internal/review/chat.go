@@ -2,7 +2,7 @@ package review
 
 // A running conversation with the agent, separate from review threads: messages post
 // immediately (no drafts, no Submit) and nothing is resolved. A reviewer message can reference a
-// line or range of the diff, anchored like a comment. The agent answers with
+// part of a file (a line or range, say), anchored like a comment. The agent answers with
 // `local-review chat -m`, optionally offering follow-ups the reviewer can send with one click.
 
 import (
@@ -11,7 +11,8 @@ import (
 	"github.com/kouui/local-review/internal/textutil"
 )
 
-// AddChat posts a reviewer message, with an optional ref ({file, side, line[, start_line, old_rev]}).
+// AddChat posts a reviewer message, with an optional ref: a location as comments take it (see
+// locationFrom).
 func (r *Repo) AddChat(data Data) (*ChatMessage, error) {
 	body, err := data.Str("body")
 	if err != nil {
@@ -30,7 +31,7 @@ func (r *Repo) AddChat(data Data) (*ChatMessage, error) {
 		return nil, err
 	}
 	if refData != nil {
-		loc, err := r.anchorAt(refData, branch)
+		loc, err := r.locationFrom(refData, branch)
 		if err != nil {
 			return nil, err
 		}

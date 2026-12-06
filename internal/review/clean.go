@@ -197,7 +197,8 @@ func (r *Repo) Clean(o CleanOptions) (string, error) {
 }
 
 // appendArchive adds comments to archive.json. An archive that exists but can't be read is an
-// error, never overwritten.
+// error, never overwritten. Entries archived by a version 1 state are migrated to version 2 (see
+// migrate.go) as the archive is rewritten, after a copy of it is kept in archive.v1.bak.json.
 func appendArchive(path string, comments []*Comment) error {
 	archive := []json.RawMessage{}
 	data, err := os.ReadFile(path)
@@ -208,6 +209,22 @@ func appendArchive(path string, comments []*Comment) error {
 	default:
 		if err := json.Unmarshal(data, &archive); err != nil {
 			return fmt.Errorf("cannot read %s (%v); fix or move it, then run clean again", path, err)
+		}
+	}
+	migrated := false
+	for i, raw := range archive {
+		out, ok, err := migrateArchived(raw)
+		if err != nil {
+			return fmt.Errorf("cannot read %s (%v); fix or move it, then run clean again", path, err)
+		}
+		if ok {
+			archive[i], migrated = out, true
+		}
+	}
+	if migrated {
+		backup := strings.TrimSuffix(path, ".json") + ".v1.bak.json"
+		if err := writeNew(backup, data); err != nil && !errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("cannot back up %s before migrating it: %v", path, err)
 		}
 	}
 	at := Now()

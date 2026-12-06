@@ -205,7 +205,7 @@ func TestReviewRoundTrip(t *testing.T) {
 	oldRev := f.diff(DiffOptions{Mode: "branch"}).OldRev
 	c1 := f.add(Data{"file": "Foo.kt", "side": "new", "line": 6, "body": "Name this constant"})
 	c2 := f.add(Data{"file": "Gone.txt", "side": "old", "line": 1, "old_rev": oldRev, "body": "Why delete this?"})
-	eq(t, c1.Anchor.LineText, "    return 42 // magic")
+	eq(t, c1.Selector.LineText, "    return 42 // magic")
 	contains(t, f.list(ListOptions{}), "No open") // drafts aren't visible to the agent
 
 	must[*ReviewRecord](t)(f.repo.Submit("Looks close."))
@@ -283,8 +283,8 @@ func TestSubmitWithNothingToSubmitLeavesNoRefs(t *testing.T) {
 func TestMultiLineCommentFollowsItsRange(t *testing.T) {
 	f := setup(t)
 	c := f.add(Data{"file": "Foo.kt", "side": "new", "start_line": 5, "line": 7, "body": "Inline b()"})
-	eq(t, c.Anchor.Span, 3)
-	eq(t, c.Anchor.RangeText, []string{"fun b() {", "    return 42 // magic", "}"})
+	eq(t, c.Selector.Span, 3)
+	eq(t, c.Selector.RangeText, []string{"fun b() {", "    return 42 // magic", "}"})
 	if _, err := f.repo.AddComment(Data{"file": "Foo.kt", "side": "new", "start_line": 7, "line": 5, "body": "backwards"}); err == nil {
 		t.Fatal("backwards range accepted")
 	}
@@ -355,7 +355,7 @@ func TestChatRoundTrip(t *testing.T) {
 	if m1.Ref.Value != nil || !m1.Ref.Present {
 		t.Fatal("m1 should have a null ref")
 	}
-	eq(t, m2.Ref.Value.Anchor.Span, 2)
+	eq(t, m2.Ref.Value.Selector.Span, 2)
 	if _, err := f.repo.AddChat(Data{"body": "  "}); err == nil {
 		t.Fatal("empty message accepted")
 	}
@@ -530,7 +530,7 @@ func TestStateWritesAreASCIIAndPythonShaped(t *testing.T) {
 		}
 	}
 	contains(t, string(data), `"body": "h`+"\\"+`u00e9llo `+"\\"+`ud83d`+"\\"+`ude42 <b>&"`)
-	contains(t, string(data), "{\n  \"version\": 1,\n")
+	contains(t, string(data), "{\n  \"version\": 2,\n")
 }
 
 // Stack fixture tests.
@@ -579,7 +579,7 @@ func TestStackEachBranchDiffsAgainstTheOneBelow(t *testing.T) {
 func TestStackCommentOnAnotherBranchAnchorsToThatBranch(t *testing.T) {
 	f, _ := setupStack(t)
 	c := f.add(Data{"file": "Foo.kt", "side": "new", "line": 9, "branch": "s1", "body": "why 3?"})
-	eq(t, c.Anchor.LineText, "fun c() = 3")
+	eq(t, c.Selector.LineText, "fun c() = 3")
 	// The working tree (s2) rewrote that line, but the comment belongs to s1 and still lines up.
 	cs := f.repo.AnnotateComments(f.state().Comments)
 	eq(t, *cs[0].CurrentLine, 9)
