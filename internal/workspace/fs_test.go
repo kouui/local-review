@@ -68,6 +68,8 @@ func snapshot(t *testing.T, dir string) map[string]string {
 			out[rel] = "-> " + target
 		case d.IsDir():
 			out[rel] = "/"
+		case !d.Type().IsRegular():
+			out[rel] = d.Type().String() // reading a pipe would wait for a writer
 		default:
 			data, _ := os.ReadFile(p)
 			out[rel] = string(data)
@@ -156,7 +158,7 @@ func TestFileOperationsStayInsideTheRoot(t *testing.T) {
 
 // TestCopiedLinksAreCheckedWhereTheyGo copies links whose relative targets lead inside the root
 // where they are, but out of it or into .git from where they are copied to: each copy is
-// refused, and no link is left behind, not even inside a folder copy that is otherwise made.
+// refused, and nothing is left behind, not even the rest of a folder copy.
 func TestCopiedLinksAreCheckedWhereTheyGo(t *testing.T) {
 	ws, root, _ := fsFixture(t)
 	for p, s := range map[string]string{"secret/id_rsa": "decoy\n", "d/gitlink/config": "decoy\n", "x/e/ok.txt": "ok\n"} {
@@ -183,13 +185,38 @@ func TestCopiedLinksAreCheckedWhereTheyGo(t *testing.T) {
 	}
 	sameTree(t, "a refused link copy", before, snapshot(t, root))
 
-	// A folder: its links are checked once all of it is copied; the bad one is removed.
-	if err := ws.Copy("x/e", "e"); err == nil {
-		t.Error("copying a folder with a link that would lead out was allowed")
+	// A folder: its links are checked once all of it is copied, and the whole copy is undone.
+	if err := ws.Copy("x/e", "e"); !errors.Is(err, ErrOutside) {
+		t.Errorf("copying a folder with a link that would lead out: %v; want ErrOutside", err)
 	}
-	if got := snapshot(t, filepath.Join(root, "e")); got["peek"] != "" || got["inside"] != "-> ok.txt" {
-		t.Errorf("the folder copy: %v; want inside kept and peek removed", got)
+	sameTree(t, "a refused folder copy", before, snapshot(t, root))
+}
+
+// TestRefusedFolderCopyLeavesNothing copies folders that are refused part way (a link that leads
+// out where it is, an entry that can't be copied) after some of their entries are copied: the
+// copy is undone, and the disk is as it was.
+func TestRefusedFolderCopyLeavesNothing(t *testing.T) {
+	ws, root, outside := fsFixture(t)
+	base := filepath.Dir(root)
+	for _, p := range []string{"f/a.txt", "f/sub/b.txt", "f/sub/deeper/c.txt", "f/z.txt", "g/a.txt", "g/sub/b.txt"} {
+		p = filepath.Join(root, filepath.FromSlash(p))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte("x\n"), 0o644)
 	}
+	if err := os.Symlink(filepath.Join(outside, "id_rsa"), filepath.Join(root, "f", "sub", "key")); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(root, "g", "sub", "pipe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, base)
+	if err := ws.Copy("f", "f2"); !errors.Is(err, ErrOutside) {
+		t.Errorf("copying a folder with a link that leads out: %v; want ErrOutside", err)
+	}
+	if err := ws.Copy("g", "g2"); !errors.Is(err, ErrNotFile) {
+		t.Errorf("copying a folder with a pipe in it: %v; want ErrNotFile", err)
+	}
+	sameTree(t, "a refused folder copy", before, snapshot(t, base))
 }
 
 func TestFileOperations(t *testing.T) {

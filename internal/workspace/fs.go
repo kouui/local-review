@@ -358,7 +358,7 @@ func (w *gitWorkspace) Rename(from, to string) error {
 // Copy copies an entry to to, which must not exist; a directory is copied with everything in
 // it but .git entries. Symlinks are copied as links, and only ones that lead inside the root
 // (and outside .git) both where they are and where they are copied to: a relative target means
-// something else from another folder.
+// something else from another folder. A copy that is refused or fails part way is undone.
 func (w *gitWorkspace) Copy(from, to string) error {
 	src, dst, err := w.pair(from, to)
 	if err != nil {
@@ -367,12 +367,55 @@ func (w *gitWorkspace) Copy(from, to string) error {
 	defer src.dir.Close()
 	defer dst.dir.Close()
 	var links []string
-	err = copyEntry(src.dir, src.name, src.abs(), dst.dir, dst.name, dst.abs(), src.rootReal, &links)
+	m, err := copyEntry(src.dir, src.name, src.abs(), dst.dir, dst.name, dst.abs(), src.rootReal, &links)
 	// Even a copy that failed part way may have made links, so they are checked either way.
 	if bad := checkCopiedLinks(src.rootReal, links); err == nil {
 		err = bad
 	}
+	if err != nil && m != nil {
+		if uerr := undo(dst.dir, m); uerr != nil {
+			err = errors.Join(err, fmt.Errorf("undoing the copy: %w", uerr))
+		}
+	}
 	return err
+}
+
+// made is an entry a copy made: its name, what it was when made, and for a directory the
+// entries made in it.
+type made struct {
+	name string
+	fi   fs.FileInfo
+	kids []*made
+}
+
+// undo removes what a copy made in dir, entries before the directory they are in, through
+// directories opened refusing links. An entry that is no longer the one made is left (and so is
+// the directory it is in, which isn't empty), as is anything else put in a directory made.
+func undo(dir *os.Root, m *made) error {
+	fi, err := dir.Lstat(m.name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // a link checkCopiedLinks removed
+	} else if err != nil {
+		return err
+	}
+	if !os.SameFile(fi, m.fi) {
+		return fmt.Errorf("%w: %s", ErrChanged, m.name)
+	}
+	if m.fi.IsDir() {
+		sub, err := enter(dir, m.name)
+		if err != nil {
+			return err
+		}
+		var errs []error
+		for i := len(m.kids) - 1; i >= 0; i-- {
+			errs = append(errs, undo(sub, m.kids[i]))
+		}
+		sub.Close()
+		if err := errors.Join(errs...); err != nil {
+			return err
+		}
+	}
+	return dir.Remove(m.name)
 }
 
 // checkCopiedLinks resolves the links a copy made, once all of it is there (a link may lead
@@ -401,83 +444,114 @@ func checkCopiedLinks(rootReal string, links []string) error {
 	return first
 }
 
-func copyEntry(sdir *os.Root, sname, sabs string, ddir *os.Root, dname, dabs, rootReal string, links *[]string) error {
+// copyEntry copies sname in sdir to dname in ddir, and returns what it made, even when it fails
+// part way (nil if it made nothing).
+func copyEntry(sdir *os.Root, sname, sabs string, ddir *os.Root, dname, dabs, rootReal string, links *[]string) (*made, error) {
 	li, err := sdir.Lstat(sname)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	// what describes dname, just made.
+	what := func() (*made, error) {
+		fi, err := ddir.Lstat(dname)
+		if err != nil {
+			return nil, err
+		}
+		return &made{name: dname, fi: fi}, nil
 	}
 	switch mode := li.Mode(); {
 	case mode&fs.ModeSymlink != 0:
 		real, err := filepath.EvalSymlinks(sabs)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if _, err := inside(rootReal, real); err != nil {
-			return fmt.Errorf("%w: %s leads to %s", err, sname, real)
+			return nil, fmt.Errorf("%w: %s leads to %s", err, sname, real)
 		}
 		target, err := os.Readlink(sabs)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if err := os.Symlink(target, dabs); err != nil {
-			return err
+			return nil, err
 		}
 		*links = append(*links, dabs)
-		return nil
+		return what()
 	case mode.IsDir():
 		if err := ddir.Mkdir(dname, mode.Perm()|0o700); err != nil {
-			return err
+			return nil, err
+		}
+		m, err := what()
+		if err != nil {
+			return nil, err
 		}
 		ssub, err := enter(sdir, sname)
 		if err != nil {
-			return err
+			return m, err
 		}
 		defer ssub.Close()
 		dsub, err := enter(ddir, dname)
 		if err != nil {
-			return err
+			return m, err
 		}
 		defer dsub.Close()
+		if fi, err := dsub.Stat("."); err != nil {
+			return m, err
+		} else if !os.SameFile(fi, m.fi) {
+			return m, ErrChanged
+		}
 		d, err := ssub.Open(".")
 		if err != nil {
-			return err
+			return m, err
 		}
 		names, err := d.Readdirnames(-1)
 		d.Close()
 		if err != nil {
-			return err
+			return m, err
 		}
 		for _, n := range names {
 			if strings.EqualFold(n, ".git") {
 				continue
 			}
-			if err := copyEntry(ssub, n, filepath.Join(sabs, n), dsub, n, filepath.Join(dabs, n), rootReal, links); err != nil {
-				return err
+			k, err := copyEntry(ssub, n, filepath.Join(sabs, n), dsub, n, filepath.Join(dabs, n), rootReal, links)
+			if k != nil {
+				m.kids = append(m.kids, k)
+			}
+			if err != nil {
+				return m, err
 			}
 		}
-		return nil
+		return m, nil
 	case mode.IsRegular():
 		in, err := sdir.Open(sname)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		defer in.Close()
 		if fi, err := in.Stat(); err != nil {
-			return err
+			return nil, err
 		} else if err := sameNoLink(sdir, sname, fi); err != nil {
-			return err
+			return nil, err
 		}
 		out, err := ddir.OpenFile(dname, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode.Perm())
 		if err != nil {
-			return err
+			return nil, err
 		}
+		fi, err := out.Stat()
+		if err != nil {
+			out.Close()
+			// Made with O_EXCL, so the entry is the file just made, unless it was swapped since.
+			m, merr := what()
+			return m, errors.Join(err, merr)
+		}
+		m := &made{name: dname, fi: fi}
 		if _, err := io.Copy(out, in); err != nil {
 			out.Close()
-			return err
+			return m, err
 		}
-		return out.Close()
+		return m, out.Close()
 	default:
-		return fmt.Errorf("%w: %s", ErrNotFile, sname)
+		return nil, fmt.Errorf("%w: %s", ErrNotFile, sname)
 	}
 }
 
