@@ -63,9 +63,11 @@ func (r *Repo) SnapshotTree(rev string) (*Tree, error) {
 	return &Tree{Rev: rev, Commit: &sha, Files: files, Dirs: []string{}}, nil
 }
 
-// maxEmptyDirs caps how many directories emptyDirs lists; maxDirDepth how deep it looks.
+// maxEmptyDirs caps how many directories emptyDirs lists, maxDirsRead how many it reads and
+// maxDirDepth how deep it looks: an untracked folder can be big.
 const (
 	maxEmptyDirs = 1000
+	maxDirsRead  = 20000
 	maxDirDepth  = 16
 )
 
@@ -83,7 +85,8 @@ func (r *Repo) emptyDirs(files []string) ([]string, error) {
 		return i < len(files) && strings.HasPrefix(files[i], d+"/")
 	}
 	out := []string{}
-	for depth := 0; len(level) > 0 && depth < maxDirDepth; depth++ {
+	read := 0
+	for depth := 0; len(level) > 0 && depth < maxDirDepth && read < maxDirsRead; depth++ {
 		if depth > 0 {
 			ignored, err := r.Git.IgnoredOf(level)
 			if err != nil {
@@ -104,6 +107,9 @@ func (r *Repo) emptyDirs(files []string) ([]string, error) {
 					sort.Strings(out)
 					return out, nil
 				}
+			}
+			if read++; read > maxDirsRead {
+				break
 			}
 			entries, _ := os.ReadDir(filepath.Join(r.Root(), filepath.FromSlash(d)))
 			for _, e := range entries {

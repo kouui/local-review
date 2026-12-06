@@ -516,7 +516,8 @@ func (s *Server) put(w http.ResponseWriter, r *http.Request) {
 		s.json(w, map[string]string{"error": "not found"}, http.StatusNotFound)
 		return
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 4*review.MaxFileSize))
+	// Room for the largest text the editor saves, every character of it escaped in JSON (\u0000).
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 6*review.MaxFileSize+4096))
 	if err != nil {
 		s.fail(w, err)
 		return
