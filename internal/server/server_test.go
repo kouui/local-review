@@ -1,0 +1,234 @@
+package server
+
+import (
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	localreview "github.com/kouui/local-review"
+	"github.com/kouui/local-review/internal/hub"
+	"github.com/kouui/local-review/internal/review"
+	"github.com/kouui/local-review/internal/testutil"
+)
+
+type env struct {
+	t    *testing.T
+	url  string
+	hub  *hub.Hub
+	repo *review.Repo
+	port int
+}
+
+func start(t *testing.T) *env {
+	t.Setenv("LOCAL_REVIEW_HOME", t.TempDir())
+	fx := testutil.Standard(t)
+	repo, err := review.Open(fx.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := hub.New()
+	h.Add(&hub.App{Repo: repo, Base: "main", Mode: "branch"})
+	srv := httptest.NewServer(New(h, localreview.Assets))
+	t.Cleanup(srv.Close)
+	port := srv.Listener.Addr().(*net.TCPAddr).Port
+	return &env{t: t, url: srv.URL, hub: h, repo: repo, port: port}
+}
+
+func (e *env) do(method, path, body string, header map[string]string) (int, string, http.Header) {
+	e.t.Helper()
+	req, _ := http.NewRequest(method, e.url+path, strings.NewReader(body))
+	for k, v := range header {
+		if k == "Host" {
+			req.Host = v
+		} else {
+			req.Header.Set(k, v)
+		}
+	}
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b), resp.Header
+}
+
+func (e *env) get(path string) (int, map[string]any) {
+	e.t.Helper()
+	code, body, _ := e.do("GET", path, "", nil)
+	var v map[string]any
+	json.Unmarshal([]byte(body), &v)
+	return code, v
+}
+
+func (e *env) post(path, body string) (int, map[string]any) {
+	e.t.Helper()
+	code, b, _ := e.do("POST", path, body, map[string]string{"X-Local-Review": "1"})
+	var v map[string]any
+	json.Unmarshal([]byte(b), &v)
+	return code, v
+}
+
+func TestHTTPGuards(t *testing.T) {
+	e := start(t)
+	code, meta := e.get("/api/meta")
+	if code != 200 || meta["root"] != e.repo.Root() {
+		t.Fatalf("meta: %d %v", code, meta)
+	}
+	if code, body, _ := e.do("GET", "/w/"+filepath.Base(e.repo.Root())+"/", "", nil); code != 200 || !strings.Contains(body, "local-review") {
+		t.Fatalf("ui: %d", code)
+	}
+	if code, body, _ := e.do("POST", "/api/submit", "{}", nil); code != 403 || body != "forbidden" { // no custom header
+		t.Fatalf("submit without header: %d %s", code, body)
+	}
+	if code, _, _ := e.do("GET", "/api/meta", "", map[string]string{"Host": "evil.example"}); code != 403 {
+		t.Fatalf("evil host: %d", code)
+	}
+	if code, _, _ := e.do("POST", "/api/comments", `{"body":"x"}`, map[string]string{"Host": "evil.example:80", "X-Local-Review": "1"}); code != 403 {
+		t.Fatalf("evil host post: %d", code)
+	}
+	if code, _, _ := e.do("GET", "/api/meta", "", map[string]string{"Host": "localhost:1"}); code != 200 {
+		t.Fatalf("localhost: %d", code)
+	}
+	code, c := e.post("/api/comments", `{"file": "Foo.kt", "side": "new", "line": 6, "body": "hi"}`)
+	if code != 200 || c["status"] != "draft" {
+		t.Fatalf("comment: %d %v", code, c)
+	}
+	code, m := e.post("/api/chat", `{"body": "hello", "ref": {"file": "Foo.kt", "side": "new", "line": 6}}`)
+	if code != 200 || m["ref"].(map[string]any)["anchor"].(map[string]any)["line_text"] != "    return 42 // magic" {
+		t.Fatalf("chat: %d %v", code, m)
+	}
+	_, payload := e.get("/api/comments")
+	ref := payload["chat"].([]any)[0].(map[string]any)["ref"].(map[string]any)
+	if ref["current_line"] != 6.0 || payload["watching"] != false {
+		t.Fatalf("payload: %v", payload)
+	}
+}
+
+func TestOneServerManyWorktrees(t *testing.T) {
+	e := start(t)
+	first := filepath.Base(e.repo.Root())
+	other := testutil.Init(t)
+	other.Git("commit", "-q", "--allow-empty", "-m", "base")
+
+	// Attach another worktree the way a second `serve` does.
+	head := "HEAD"
+	path, err := hub.Attach(e.port, hub.Spec{Root: other.Dir, Base: &head})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := strings.Split(path, "/")[2]
+	listing, ok := hub.Probe(e.port)
+	if !ok || len(listing) != 2 || listing[0].ID != first || listing[1].ID != second {
+		t.Fatalf("listing: %v", listing)
+	}
+	for id, root := range map[string]string{first: e.repo.Root(), second: other.Dir} {
+		if _, meta := e.get("/w/" + id + "/api/meta"); meta["root"] != root {
+			t.Fatalf("%s: %v", id, meta)
+		}
+	}
+	if code, _, h := e.do("GET", "/", "", nil); code != 302 || h.Get("Location") != "/w/"+first+"/" {
+		t.Fatalf("redirect: %d %v", code, h)
+	}
+	if code, _ := e.get("/w/nope/api/meta"); code != 404 {
+		t.Fatalf("unknown worktree: %d", code)
+	}
+	bad := "no-such-ref"
+	if _, err := hub.Attach(e.port, hub.Spec{Root: other.Dir, Base: &bad}); err == nil || err.Error() != "unknown base ref: no-such-ref" {
+		t.Fatalf("bad base: %v", err)
+	}
+
+	// Attached worktrees are remembered, and can be detached.
+	var specs []map[string]any
+	data, _ := os.ReadFile(hub.File())
+	json.Unmarshal(data, &specs)
+	if len(specs) != 1 || specs[0]["root"] != other.Dir || specs[0]["base"] != "HEAD" || specs[0]["mode"] != nil {
+		t.Fatalf("hub file: %s", data)
+	}
+	again := hub.New()
+	again.Load()
+	if l := again.Listing(); len(l) != 1 || l[0].Root != other.Dir {
+		t.Fatalf("reloaded: %v", l)
+	}
+	removed, err := hub.Detach(e.port, other.Dir)
+	if err != nil || !removed {
+		t.Fatalf("detach: %v %v", removed, err)
+	}
+	if listing, _ := hub.Probe(e.port); len(listing) != 1 || listing[0].ID != first {
+		t.Fatalf("after detach: %v", listing)
+	}
+	if data, _ := os.ReadFile(hub.File()); string(data) != "[]" {
+		t.Fatalf("hub file after detach: %s", data)
+	}
+}
+
+func TestAttachAndDetachNeedARoot(t *testing.T) {
+	e := start(t)
+	for _, p := range []string{"/api/attach", "/api/detach"} {
+		if code, v := e.post(p, `{}`); code != 400 || v["error"] != "root is required" {
+			t.Fatalf("%s: %d %v", p, code, v)
+		}
+	}
+	if code, _ := e.post("/api/attach", `{"root": "/no/such/dir"}`); code != 400 {
+		t.Fatalf("missing dir: %d", code)
+	}
+	if code, _ := e.post("/api/comments", `[1]`); code != 400 {
+		t.Fatalf("non-object body: %d", code)
+	}
+}
+
+func TestDiffAndRevisionValidation(t *testing.T) {
+	e := start(t)
+	code, view := e.get("/api/diff?mode=branch&context=abc")
+	if code != 400 || view["error"] != "invalid literal for int() with base 10: 'abc'" {
+		t.Fatalf("context: %d %v", code, view)
+	}
+	code, view = e.get("/api/diff?mode=&base=")
+	if code != 200 || view["mode"] != "branch" || view["base"] != "main" {
+		t.Fatalf("blank params fall back: %d %v", code, view)
+	}
+	for _, q := range []string{"mode=commit&rev=--all", "mode=commit&rev=nope", "mode=branch&base=--all",
+		"path=Foo.kt&old_rev=--output=x&new_tree=HEAD"} {
+		if code, v := e.get("/api/diff?" + q); code != 400 {
+			t.Fatalf("%s: %d %v", q, code, v)
+		}
+	}
+	pwned := filepath.Join(t.TempDir(), "pwned")
+	code, _ = e.post("/api/comments", `{"body":"x","file":"Foo.kt","side":"old","line":1,"old_rev":"--output=`+pwned+`"}`)
+	if _, err := os.Stat(pwned); code != 400 || err == nil {
+		t.Fatalf("old_rev injection: %d", code)
+	}
+}
+
+func TestVendorAndUnknownRoutes(t *testing.T) {
+	e := start(t)
+	code, body, h := e.do("GET", "/vendor/highlight.min.js", "", nil)
+	if code != 200 || h.Get("Content-Type") != "text/javascript; charset=utf-8" || len(body) < 1000 {
+		t.Fatalf("vendor js: %d %s", code, h.Get("Content-Type"))
+	}
+	if code, _, h := e.do("GET", "/vendor/README", "", nil); code != 200 || h.Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Fatalf("vendor readme: %d", code)
+	}
+	for _, p := range []string{"/vendor/nope.js", "/vendor/../ui.html", "/api/nope", "/w/" + filepath.Base(e.repo.Root()) + "/api/worktrees"} {
+		if code, _, _ := e.do("GET", p, "", nil); code != 404 {
+			t.Fatalf("%s: %d", p, code)
+		}
+	}
+	if code, _ := e.post("/api/nope", `{}`); code != 404 {
+		t.Fatalf("post nope: %d", code)
+	}
+	e.hub.Remove(e.repo.Root())
+	if code, v := e.get("/"); code != 404 || v["error"] != "no worktrees attached" {
+		t.Fatalf("empty hub: %d %v", code, v)
+	}
+	if code, v := e.get("/api/meta"); code != 404 || v["error"] != "no such worktree" {
+		t.Fatalf("empty hub meta: %d %v", code, v)
+	}
+}
