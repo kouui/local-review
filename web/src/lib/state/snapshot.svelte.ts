@@ -72,7 +72,29 @@ export class SnapshotStore {
     else if (this.content?.path !== path) await this.open(path);
   }
 
-  async load(): Promise<void> {
+  /** Loads and file reads not finished yet (see settled). */
+  private pending = new Set<Promise<void>>();
+
+  private track(p: Promise<void>): Promise<void> {
+    this.pending.add(p);
+    void p.finally(() => this.pending.delete(p)).catch(() => {});
+    return p;
+  }
+
+  /** Resolves once no load or file read is in flight, those started while waiting included. */
+  async settled(): Promise<void> {
+    while (this.pending.size) await Promise.allSettled([...this.pending]);
+  }
+
+  load(): Promise<void> {
+    return this.track(this.loadTree());
+  }
+
+  open(path: string, withAnchors = true): Promise<void> {
+    return this.track(this.openFile(path, withAnchors));
+  }
+
+  private async loadTree(): Promise<void> {
     const seq = ++this.seq;
     // A read still in flight is for the tree being replaced; its answer must not land here.
     this.fileSeq++;
@@ -102,7 +124,7 @@ export class SnapshotStore {
     }
   }
 
-  async open(path: string, withAnchors = true): Promise<void> {
+  private async openFile(path: string, withAnchors: boolean): Promise<void> {
     const seq = ++this.fileSeq;
     if (this.selected !== path) this.anchors = null;
     this.selected = path;

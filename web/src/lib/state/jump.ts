@@ -48,6 +48,9 @@ async function jumpInSnapshot(app: App, r: Ref) {
     await tick();
   }
   await snap.goto(t0.rev, t0.path);
+  // Showing the snapshot for the first time started a load of its own: wait for that too, or
+  // the viewer the line is found in could be replaced right after.
+  await snap.settled();
   if (snap.content?.path !== t0.path || r.outdated) {
     ui.showBanner(r.outdated ? 'banner.refChanged' : 'banner.refNotInView', { loc: locText(r, t('loc.file').trim()) });
     return;
@@ -62,9 +65,10 @@ async function jumpInSnapshot(app: App, r: Ref) {
 
 /**
  * The element a selector finds once it is on the page. A line far down a big file isn't rendered
- * at first (see FileViewer, and UiStore.revealLine): this waits for it, up to a limit.
+ * at first (see FileViewer, and UiStore.revealLine), and rendering that many rows can take seconds
+ * on a slow machine: this waits for it, up to a limit.
  */
-async function rendered(root: ParentNode, selector: string, ms = 10_000): Promise<Element | null> {
+async function rendered(root: ParentNode, selector: string, ms = 30_000): Promise<Element | null> {
   await tick();
   const end = performance.now() + ms;
   for (;;) {
