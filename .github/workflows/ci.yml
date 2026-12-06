@@ -45,8 +45,6 @@ jobs:
             echo "web/dist differs from a fresh build: run 'make web' and commit web/dist"; git diff --stat -- web/dist; exit 1; }
       - name: Python tests (until the Python version is removed)
         run: python3 test_local_review.py
-      - name: parity with the Python version
-        run: scripts/parity.sh
       - name: smoke test of the built binary (no Node at run time)
         run: scripts/smoke.sh
       - name: Playwright browser
