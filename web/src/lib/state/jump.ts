@@ -1,0 +1,25 @@
+import { tick } from 'svelte';
+import type { Ref } from '../types';
+import type { App } from './app.svelte';
+import { revealFile } from './reveal';
+
+/** Scrolls the diff to a chat reference and lights up its lines, or says why it can't. */
+export async function jumpToRef(app: App, r: Ref) {
+  const { diff, ui, meta } = app;
+  const where = { loc: `${r.file}:${r.current_line ?? r.anchor?.line ?? ''}` };
+  if (ui.display !== 'diff') {
+    ui.setDisplay('diff');
+    await tick();
+  }
+  const f = diff.view?.files.find((x) => (r.side === 'old' ? x.old_path : x.new_path) === r.file);
+  if (!f || r.outdated || (r.branch && r.branch !== (diff.reviewBranch ?? meta.branch))) {
+    ui.showBanner(r.outdated ? 'banner.refChanged' : 'banner.refNotInView', where);
+    return;
+  }
+  const sec = await revealFile(app, f);
+  if (!sec || !r.current_line) return;
+  await tick();
+  const row = sec.querySelector(`tr.ln[data-${r.side === 'old' ? 'o' : 'n'}="${r.current_line}"]`);
+  row?.scrollIntoView({ block: 'center' });
+  ui.flashRange({ file: f.path, side: r.side ?? 'new', start: r.current_start || r.current_line, end: r.current_line });
+}

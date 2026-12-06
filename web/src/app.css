@@ -1,0 +1,113 @@
+/* highlight.js colours: the github and github-dark themes, as the old UI used. */
+@import 'highlight.js/styles/github.css' (prefers-color-scheme: light);
+@import 'highlight.js/styles/github-dark.css' (prefers-color-scheme: dark);
+:root {
+  --bg: #ffffff; --fg: #1f2328; --fg-soft: #3d444d; --muted: #6e7781; --faint: #8c959f;
+  --border: #d8dee4; --divider: #eaeef2; --panel: #f6f8fa;
+  --add-bg: #e6ffec; --add-num: #d1f8d9; --add-sign: #1a7f37;
+  --del-bg: #ffebe9; --del-num: #ffdcd7; --del-sign: #cf222e;
+  --hunk-bg: #f0f6ff; --hunk-fg: #57606a;
+  --accent: #0969da; --primary: #1f883d; --warn: #9a6700; --warn-bg: #fff8c5; --danger: #cf222e; --draft: #8250df;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", "Noto Sans CJK SC", Helvetica, Arial, sans-serif;
+  --mono: "SF Mono", ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+  --header-h: 52px;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117; --fg: #d1d7e0; --fg-soft: #b7bdc8; --muted: #8b949e; --faint: #6e7681;
+    --border: #30363d; --divider: #21262d; --panel: #151b23;
+    --add-bg: rgba(46, 160, 67, .12); --add-num: rgba(46, 160, 67, .22); --add-sign: #3fb950;
+    --del-bg: rgba(248, 81, 73, .10); --del-num: rgba(248, 81, 73, .20); --del-sign: #f85149;
+    --hunk-bg: rgba(56, 139, 253, .08); --hunk-fg: #8b949e;
+    --accent: #4493f8; --primary: #238636; --warn: #d29922; --warn-bg: #272115; --danger: #f85149; --draft: #ab7df8;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.6 var(--sans); background: var(--bg); color: var(--fg);
+       -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+[hidden] { display: none !important; }
+select, input[type=text], input[type=search], textarea, button { font: inherit; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 6px; }
+select, input[type=text], input[type=search] { padding: 3px 8px; font-size: 13px; }
+input[type=text]:focus, input[type=search]:focus, textarea:focus, select:focus {
+  outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
+button { padding: 4px 12px; cursor: pointer; background: var(--panel); font-size: 13px; font-weight: 500; }
+button:hover { border-color: var(--faint); }
+button.primary { background: var(--primary); color: #fff; border-color: transparent; }
+button.primary:hover { filter: brightness(1.08); }
+button.link { border: none; background: none; color: var(--accent); padding: 0 4px; }
+button.link:hover { text-decoration: underline; }
+button:disabled { opacity: .5; cursor: default; }
+textarea { width: 100%; min-height: 80px; padding: 10px 12px; resize: vertical; line-height: 1.55; font-size: 14px; }
+.hint { color: var(--muted); font-size: 12px; }
+.err { color: var(--danger); white-space: pre-wrap; font-size: 13px; }
+.spacer { flex: 1; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; flex-shrink: 0; }
+.seg button { border: none; border-radius: 0; padding: 1px 8px; font-size: 12px; background: var(--bg); color: var(--muted); }
+.seg button + button { border-left: 1px solid var(--border); }
+.seg button.on { background: var(--panel); color: var(--fg); font-weight: 600; }
+.adds, .dels { font-family: var(--mono); font-size: 12px; font-weight: 600; }
+.adds { color: var(--add-sign); } .dels { color: var(--del-sign); }
+.st { font-family: var(--mono); font-size: 11px; width: 12px; font-weight: 600; color: var(--warn); flex-shrink: 0; }
+.st.added { color: var(--add-sign); } .st.deleted { color: var(--del-sign); } .st.modified { color: var(--muted); }
+.tag { font-size: 10.5px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; border-radius: 4px; padding: 0 5px;
+       line-height: 16px; color: var(--draft); border: 1px solid var(--draft); }
+.cnt { font-size: 11px; background: var(--accent); color: #fff; border-radius: 10px; padding: 0 7px; line-height: 18px; }
+.note { padding: 16px; color: var(--muted); font-size: 13px; }
+.panel { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 20px; }
+.panel > h2 { margin: 0; padding: 10px 16px; font-size: 13px; font-weight: 600; background: var(--panel);
+              border-bottom: 1px solid var(--border); border-radius: 8px 8px 0 0; }
+.panel > .inner { padding: 12px 16px; }
+.btns { display: flex; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 8px; }
+.btns .hint { margin-right: auto; }
+
+/* Code tables: diff and the snapshot viewer. */
+table.code-table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 13px; table-layout: fixed; }
+table.code-table col.num { width: 56px; }
+td.num { color: var(--faint); text-align: right; padding: 0 10px; user-select: none; vertical-align: top;
+         font-size: 12px; line-height: 22px; }
+td.code { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 16px 0 26px; position: relative; vertical-align: top;
+          line-height: 22px; tab-size: 4; color: var(--fg); }
+tr.add td.code { background: var(--add-bg); } tr.add td.num { background: var(--add-num); }
+tr.del td.code { background: var(--del-bg); } tr.del td.num { background: var(--del-num); }
+table.sbs td.code.add { background: var(--add-bg); } table.sbs td.num.add { background: var(--add-num); }
+table.sbs td.code.del { background: var(--del-bg); } table.sbs td.num.del { background: var(--del-num); }
+table.sbs td.code.add .sign { color: var(--add-sign); } table.sbs td.code.del .sign { color: var(--del-sign); }
+table.sbs td.blank { background: var(--panel); }
+table.sbs td.num.new { border-left: 1px solid var(--divider); }
+tr.hunk td { background: var(--hunk-bg); color: var(--hunk-fg); padding: 4px 12px; line-height: 20px; font-size: 12px; }
+.sign { position: absolute; left: 10px; top: 0; color: var(--faint); user-select: none; }
+tr.add .sign { color: var(--add-sign); } tr.del .sign { color: var(--del-sign); }
+.addc { position: absolute; left: -11px; top: 2px; width: 20px; height: 18px; padding: 0; line-height: 16px;
+        border-radius: 4px; background: var(--accent); color: #fff; border: none; font-weight: 700; font-size: 13px;
+        display: none; z-index: 2; }
+tr.ln:hover .addc, .addc:focus-visible { display: block; }
+tr.ln:hover td.code { box-shadow: inset 2px 0 0 var(--accent); }
+/* Lines in a range being commented on. The overlay is an image so it tints the add/del colour. */
+tr.ln.sel td { background-image: linear-gradient(rgba(84, 174, 255, .18), rgba(84, 174, 255, .18)); }
+tr.ln.sel td.code { box-shadow: inset 3px 0 0 var(--accent); }
+body.dragging, body.dragging * { cursor: ns-resize !important; user-select: none; }
+tr.thread-row > td { padding: 10px 16px; background: var(--panel); border-top: 1px solid var(--divider);
+                     border-bottom: 1px solid var(--divider); font-family: var(--sans); font-size: 14px; white-space: normal; }
+
+/* Markdown in comment and chat bodies. */
+.md pre, pre.ctx { background: var(--panel); padding: 10px 12px; border-radius: 6px; overflow: auto;
+                   border: 1px solid var(--divider); font-family: var(--mono); font-size: 12.5px;
+                   line-height: 1.55; margin: 6px 0; white-space: pre; max-width: none; }
+.md code { background: var(--panel); padding: .1em .35em; border-radius: 4px; font-family: var(--mono);
+           font-size: 85%; border: 1px solid var(--divider); }
+.md pre code { background: none; border: none; padding: 0; font-size: inherit; }
+.md p, .md ul, .md ol, .md blockquote, .md table { margin: 6px 0; }
+.md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+.md ul, .md ol { padding-left: 1.6em; }
+.md li > p { margin: 0; } .md li > ul, .md li > ol { margin: 2px 0; }
+.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { font-size: 1em; margin: 10px 0 4px; color: var(--fg); }
+.md h1, .md h2 { font-size: 1.15em; }
+.md blockquote { padding: 0 0 0 10px; border-left: 3px solid var(--divider); color: var(--muted); }
+.md hr { border: none; border-top: 1px solid var(--divider); margin: 10px 0; }
+.md a { color: var(--accent); }
+.md table { border-collapse: collapse; display: block; overflow: auto; max-width: 100%; }
+.md th, .md td { border: 1px solid var(--divider); padding: 3px 8px; }
+.md th { background: var(--panel); }
