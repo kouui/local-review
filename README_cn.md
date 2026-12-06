@@ -2,11 +2,9 @@
 
 [English](README.md) | 中文
 
-**像 review GitHub PR 一样 review AI 编程 agent 的改动：就在浏览器里、就在你自己的机器上，什么都不用 push。**
+在浏览器里像 GitHub PR 一样 review agent 写的改动：你留评论或在聊天里提问，agent 用命令行读取并回复。不用 push，一个二进制，运行时只需要 `git`。
 
 [![CI](https://github.com/kouui/local-review/actions/workflows/ci.yml/badge.svg)](https://github.com/kouui/local-review/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/kouui/local-review)](https://github.com/kouui/local-review/releases) [![Go](https://img.shields.io/github/go-mod/go-version/kouui/local-review)](go.mod) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-
-你在 diff 上留评论、提交 review；agent（Claude Code，或任何能跑 shell 命令的 agent）用命令行读到评论，改代码、逐条回复，页面实时更新。只有一个 Go 二进制，唯一的依赖是 `git`。
 
 ![diff 里 agent 已回复的 review 讨论，右侧聊天面板里是 agent 的回答和可一键发送的跟进问题](docs/ui.png)
 

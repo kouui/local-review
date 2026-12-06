@@ -2,11 +2,9 @@
 
 English | [中文](README_cn.md)
 
-**Review your AI coding agent's changes like a GitHub pull request: in your browser, on your machine, with nothing pushed.**
+Review your agent's changes in the browser like a GitHub pull request: you leave comments or ask in the chat, and the agent reads them and replies from the command line. No push, one binary, and all it needs at runtime is `git`.
 
 [![CI](https://github.com/kouui/local-review/actions/workflows/ci.yml/badge.svg)](https://github.com/kouui/local-review/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/kouui/local-review)](https://github.com/kouui/local-review/releases) [![Go](https://img.shields.io/github/go-mod/go-version/kouui/local-review)](go.mod) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-
-You leave comments on the diff and submit a review. Your agent (Claude Code, or anything else that can run a shell command) reads them from the CLI, fixes the code and replies, and the page updates live. One Go binary; all it needs is `git`.
 
 ![A diff with review threads the agent has answered, and the chat panel with an answer and suggested follow-ups (the UI in Chinese, its default; English is one click away)](docs/ui.png)
 
