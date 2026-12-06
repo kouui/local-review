@@ -56,7 +56,7 @@
 {/if}
 
 {#if diff.mode === 'compare'}
-  <label class="ctl">{t('compare.label')}
+  <label class="ctl compare">{t('compare.label')}
     <RevPicker value={diff.compareRev} revs={snap.revs} onpick={(rev) => diff.setCompareRev(rev)}
                placeholder={t('compare.placeholder')} testid="compare-rev" />
   </label>
@@ -66,7 +66,9 @@
   .ctl { color: var(--muted); font-size: 12px; display: flex; gap: 6px; align-items: center; white-space: nowrap; }
   .stepper { display: flex; gap: 6px; align-items: center; min-width: 0; flex-shrink: 1 !important; }
   .stepper button { padding: 3px 10px; }
-  .stepper select { min-width: 160px; max-width: 380px; text-overflow: ellipsis; }
+  .stepper select { min-width: 100px; max-width: 380px; text-overflow: ellipsis; }
   .stack { min-width: 0; flex-shrink: 1 !important; }
-  .stack select { min-width: 140px; max-width: 360px; text-overflow: ellipsis; }
+  .stack select { min-width: 80px; max-width: 360px; text-overflow: ellipsis; }
+  .compare { min-width: 0; flex-shrink: 1 !important; }
+  .compare :global(input) { min-width: 90px; flex-shrink: 1; }
 </style>

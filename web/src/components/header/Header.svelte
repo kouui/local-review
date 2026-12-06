@@ -61,7 +61,7 @@
            height: var(--header-h); padding: 0 16px; background: var(--panel); border-bottom: 1px solid var(--border); }
   header > :global(*) { flex-shrink: 0; }
   h1 { font-size: 15px; font-weight: 600; margin: 0 4px 0 0; letter-spacing: -.01em; min-width: 60px;
-       flex: 0 1 auto !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+       flex: 0 10 auto !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .counts { flex-shrink: 1 !important; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .icon { padding: 2px 8px; font-size: 15px; line-height: 1.2; color: var(--muted); }
   .display button { padding: 2px 10px; font-size: 13px; }
