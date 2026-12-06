@@ -204,8 +204,18 @@ func parseArgs(argv []string) (*args, error) {
 					matches = append(matches, &cmd.opts[k])
 				}
 			}
-			if strings.HasPrefix("--help", name) && len(matches) == 0 {
-				return nil, helpRequest{cmd}
+			// argparse counts the built-in --help among the candidates: `--h` alone is help, but
+			// next to --hook it is ambiguous.
+			exact := len(matches) == 1 && matches[0].long == name
+			if !exact && strings.HasPrefix("--help", name) {
+				if len(matches) == 0 {
+					return nil, helpRequest{cmd}
+				}
+				names := []string{"--help"}
+				for _, m := range matches {
+					names = append(names, m.long)
+				}
+				return nil, &usageError{cmd, fmt.Sprintf("ambiguous option: %s could match %s", name, strings.Join(names, ", "))}
 			}
 			switch len(matches) {
 			case 0:

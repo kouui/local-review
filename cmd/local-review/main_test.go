@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -189,6 +190,16 @@ func TestParseArgs(t *testing.T) {
 	a, err = parseArgs([]string{"chat", "--last", "-3"})
 	if err != nil || a.ints["last"] != -3 {
 		t.Fatalf("%+v %v", a, err)
+	}
+	// --help takes part in abbreviation like any option, as in argparse.
+	if _, err := parseArgs([]string{"status", "--h"}); err == nil || err.Error() != "ambiguous option: --h could match --help, --hook" {
+		t.Fatalf("status --h: %v", err)
+	}
+	if _, err := parseArgs([]string{"status", "--he"}); !errors.As(err, new(helpRequest)) {
+		t.Fatalf("status --he should ask for help, got %v", err)
+	}
+	if a, err := parseArgs([]string{"status", "--ho"}); err != nil || !a.flags["hook"] {
+		t.Fatalf("status --ho: %+v %v", a, err)
 	}
 	for _, bad := range [][]string{{"nope"}, {"list", "extra"}, {"serve", "--port", "x"}, {"list", "--json=1"}, {"reply", "x", "-m"}} {
 		if _, err := parseArgs(bad); err == nil {
