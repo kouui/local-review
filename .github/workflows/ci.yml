@@ -51,6 +51,13 @@ jobs:
         run: npx --prefix web playwright install --with-deps chromium
       - name: end-to-end tests (Playwright)
         run: npm --prefix web run e2e -- --trace off
+      - name: show the pages of failed end-to-end tests
+        if: failure()
+        run: |
+          for f in web/test-results/*/error-context.md; do
+            [ -f "$f" ] || continue
+            echo "::group::$f"; cat "$f"; echo "::endgroup::"
+          done
       - name: keep the pages of failed end-to-end tests
         if: failure()
         uses: actions/upload-artifact@v4
