@@ -11,7 +11,6 @@ Local, GitHub-style review for agent-written changes. You review in a browser an
 ```sh
 git clone git@github.com:wmbest2/local-review.git ~/tools/local-review
 ln -s ~/tools/local-review/local_review.py ~/.local/bin/local-review      # anywhere on PATH
-ln -s ~/tools/local-review/claude/skills/address-review ~/.claude/skills/  # Claude Code skill
 ```
 
 ## Use
@@ -22,7 +21,7 @@ local-review serve --base main  # choose the base
 local-review serve --mode working
 ```
 
-Then, in Claude Code: `/address-review`. Or just ask Claude to "spin up local-review": the skill starts the server, then watches in the background and picks up each review as you submit it (see [Watching](#watching)).
+Then point your agent at the CLI: it reads comments with `local-review list`, answers with `local-review reply`, and can wait for your next review with `local-review watch` (see [Watching](#watching)).
 
 ### Try it on an example
 `docs/example/make-example.sh <dir>` builds a small Kotlin repo with a `feature/split-bill` branch that touches code, tests, resources and project files:
@@ -134,7 +133,7 @@ Snapshots that no worktree refers to anymore (e.g. the worktree was deleted) are
 
 ![The worktree switcher at the top of the file tree, listing two worktrees on one server](docs/worktrees.png)
 
-`local-review watch` prints one line each time a review is submitted, you reply in a thread, or you send a chat message (replies and chat post immediately, without Submit). While it runs it keeps a heartbeat file in the state directory, which is how the chat panel knows an agent is watching; when it reports a chat message it marks the chat as being worked on. It keeps running and prints each event once, so an agent that can stream a command's output (Claude Code's Monitor tool, which expires after at most 30 minutes and must be started again) gets one notification per event with nothing to re-arm. `--once` exits after the first event, for an agent that can only wait for a command to finish: it runs `watch --once` in the background, addresses the review when it exits, then starts it again. The `address-review` skill starts a watcher by default whenever it has started a review server, so you don't have to ask.
+`local-review watch` prints one line each time a review is submitted, you reply in a thread, or you send a chat message (replies and chat post immediately, without Submit). While it runs it keeps a heartbeat file in the state directory, which is how the chat panel knows an agent is watching; when it reports a chat message it marks the chat as being worked on. It keeps running and prints each event once, so an agent that can stream a command's output (Claude Code's Monitor tool, which expires after at most 30 minutes and must be started again) gets one notification per event with nothing to re-arm. `--once` exits after the first event, for an agent that can only wait for a command to finish: it runs `watch --once` in the background, addresses the review when it exits, then starts it again.
 
 ## Hook (optional)
 `local-review status --hook` prints a one-line reminder only when comments are open or chat messages are unanswered, and prints nothing outside a git repo. It's suitable for a Claude Code `UserPromptSubmit` hook.
