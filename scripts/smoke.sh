@@ -34,7 +34,9 @@ for _ in $(seq 50); do
 done
 cat "$work/serve.log"
 
-curl -sfL --noproxy '*' "$url/" | grep -q '<title>local-review</title>' || { echo "smoke: UI not served" >&2; exit 1; }
+# Fetch into variables first: `curl | grep -q` fails under pipefail when grep exits early.
+ui="$(curl -sfL --noproxy '*' "$url/")"
+case "$ui" in *'<title>local-review</title>'*) ;; *) echo "smoke: UI not served" >&2; exit 1 ;; esac
 curl -sf --noproxy '*' "$url/vendor/highlight.min.js" >/dev/null || { echo "smoke: vendor/ not served" >&2; exit 1; }
 meta="$(curl -sf --noproxy '*' "$url/api/meta")"
 echo "$meta"
@@ -42,5 +44,6 @@ case "$meta" in
   *"\"root\":\"$(pwd -P)\""*) ;;
   *) echo "smoke: /api/meta does not name the repo" >&2; exit 1 ;;
 esac
-curl -sf --noproxy '*' "$url/api/diff" | grep -q '"path":"hello.txt"' || { echo "smoke: diff missing hello.txt" >&2; exit 1; }
+diff="$(curl -sf --noproxy '*' "$url/api/diff")"
+case "$diff" in *'"path":"hello.txt"'*) ;; *) echo "smoke: diff missing hello.txt" >&2; exit 1 ;; esac
 echo "smoke: OK"
