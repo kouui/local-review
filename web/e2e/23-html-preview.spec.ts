@@ -95,7 +95,10 @@ async function addComment(page: Page, body: string): Promise<string> {
   return id;
 }
 
-/** Whether a mark's box sits on the element (the box is drawn over it). */
+/**
+ * Whether a mark's box sits on the element (the box is drawn over it). Marks are drawn once the
+ * page and its anchors have loaded, and can move while the page settles: check with expect.poll.
+ */
 async function markOn(frame: FrameLocator, id: string, target: string) {
   const m = await mark(frame, id).boundingBox();
   const el = await frame.locator(target).boundingBox();
@@ -132,7 +135,7 @@ test('the page renders with its CSS, image and script, and takes element comment
   await expect(frame.locator('local-review-layer [data-picked]')).toHaveCount(1);
   const id = await addComment(page, 'Say what the percentage is');
   await expect(card(page, id).locator('.num')).toHaveText('1');
-  expect(await markOn(frame, id, 'section p >> nth=0')).toBe(true);
+  await expect.poll(() => markOn(frame, id, 'section p >> nth=0')).toBe(true);
   await expect(frame.locator(`local-review-layer [data-badge="${id}"]`)).toHaveText('1');
 
   await page.getByRole('button', { name: /提交 review（\d+）/ }).click();
@@ -178,7 +181,7 @@ test('selected text takes a comment, and is highlighted on the page', async ({ p
 test('an element comment follows its element when a sibling is inserted before it', async ({ page }) => {
   const frame = await preview(page);
   const id = ids[0];
-  expect(await markOn(frame, id, 'section p >> nth=0')).toBe(true);
+  await expect.poll(() => markOn(frame, id, 'section p >> nth=0')).toBe(true);
   writeSite(html.replace('      <p>Enter', '      <p>A new first paragraph.</p>\n      <p>Enter'));
   try {
     await page.locator('body').press('r');
