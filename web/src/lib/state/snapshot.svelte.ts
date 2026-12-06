@@ -280,11 +280,25 @@ export class SnapshotStore {
     };
   }
 
-  /** Opens the file shown in the editor; another file's unsaved edits are dropped. */
+  /**
+   * Opens the file shown in the editor. Another file in the editor is closed, but only after
+   * discard says yes when it has unsaved edits; if not, they are kept and this returns false.
+   */
+  editShown(discard: (path: string) => boolean): boolean {
+    const other = this.editing;
+    if (other && other.path !== this.selected) {
+      if (this.dirty && !discard(other.path)) return false;
+      this.stopEdit();
+    }
+    return this.startEdit();
+  }
+
+  /** Opens the file shown in the editor; it never drops another file's unsaved edits (see editShown). */
   startEdit(): boolean {
     const c = this.content;
     if (!this.writable || !c || !c.editable || c.text === null || c.path !== this.selected) return false;
     if (this.editing?.path === c.path) return true;
+    if (this.dirty) return false;
     const crlf = c.text.includes('\r\n');
     const text = crlf ? c.text.replace(/\r\n/g, '\n') : c.text;
     this.editing = { path: c.path, hash: c.hash, text, saved: text, crlf };
@@ -354,7 +368,7 @@ export class SnapshotStore {
     }
   }
 
-  /** Makes a new empty file and shows it (startEdit opens it in the editor). */
+  /** Makes a new empty file and shows it (editShown opens it in the editor). */
   async createFile(path: string): Promise<void> {
     const made = await this.op(() => api.createFile(path));
     await this.open(made.path);

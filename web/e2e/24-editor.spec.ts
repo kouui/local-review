@@ -1,6 +1,7 @@
 // The plain-text editor of the Snapshot view's working tree: a file made from the tree's menu,
 // edited and saved with Ctrl+S (the disk has what the editor had); a save that finds the file
-// changed on disk asks whether to reload or overwrite; files that change on disk while shown are
+// changed on disk asks whether to reload or overwrite; a new file made while another has unsaved
+// edits asks before the editor drops them; files that change on disk while shown are
 // flagged, and so is the tree when files come and go.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -164,6 +165,55 @@ test('leaving the page with unsaved edits asks first', async ({ page }) => {
   await expect(page.getByTestId('editor')).toBeHidden();
   expect(await leaving()).toBe(false);
   expect(disk(`${DIR}/conflict.txt`)).toBe('settled\n');
+});
+
+test('a new file made while another has unsaved edits asks first: no keeps them, yes opens the new file', async ({ page }) => {
+  const path = `${DIR}/conflict.txt`;
+  const before = disk(path);
+  await open(page);
+  await snapshotView(page);
+  await edit(page, path);
+  await page.getByTestId('editor-text').pressSequentially('unsaved');
+  await expect(page.getByTestId('dirty')).toBeVisible();
+  const edited = await page.getByTestId('editor-text').inputValue();
+  const asked: string[] = [];
+  async function newFile(name: string, accept: boolean) {
+    page.once('dialog', (d) => {
+      asked.push(d.message());
+      void (accept ? d.accept() : d.dismiss());
+    });
+    await page.locator(`aside [data-path="${path}"]`).click({ button: 'right' });
+    await page.getByTestId('fs-menu').locator('[data-act="new-file"]').click();
+    const input = page.getByTestId('fs-dialog').locator('input');
+    await input.press('End');
+    await input.pressSequentially(name);
+    await input.press('Enter');
+    await expect(page.getByTestId('fs-dialog')).toBeHidden();
+    await expect(page.locator(`aside [data-path="${DIR}/${name}"]`)).toBeVisible();
+    await expect(page.locator(`aside [data-path="${DIR}/${name}"]`)).toHaveClass(/current/);
+    await expect.poll(() => asked.length).toBe(accept ? 2 : 1);
+    expect(asked.at(-1)).toContain(path);
+  }
+
+  // No: the new file is made and shown, but the editor keeps the other file and its edits.
+  await newFile('declined.txt', false);
+  expect(disk(`${DIR}/declined.txt`)).toBe('');
+  await expect(page.getByTestId('editor')).toBeHidden();
+  await expect(page.locator(`aside [data-path="${path}"] .dirty`)).toBeVisible();
+  await openFile(page, path);
+  await expect(page.getByTestId('editor-text')).toHaveValue(edited);
+  await expect(page.getByTestId('dirty')).toBeVisible();
+
+  // Yes: the edits are dropped (the disk never had them) and the new file opens in the editor.
+  await newFile('accepted.txt', true);
+  await expect(page.getByTestId('editor')).toBeVisible();
+  await expect(page.getByTestId('editor-text')).toHaveValue('');
+  await expect(page.getByTestId('dirty')).toBeHidden();
+  await expect(page.locator(`aside [data-path="${path}"] .dirty`)).toHaveCount(0);
+  expect(disk(path)).toBe(before);
+
+  rmSync(join(env.repo, DIR, 'declined.txt'));
+  rmSync(join(env.repo, DIR, 'accepted.txt'));
 });
 
 test('a file or the tree changing on disk is flagged, and reloading shows it', async ({ page }) => {

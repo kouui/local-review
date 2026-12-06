@@ -90,7 +90,8 @@
         await snap.createFile(path);
         reveal(path);
       },
-      after: () => snap.startEdit(),
+      // Not over another file's unsaved edits without asking: kept, the new file is only shown.
+      after: () => snap.editShown((p) => confirm(t('editor.discard', { path: p }))),
     };
   }
   function newFolder(item: Item | null) {

@@ -43,10 +43,7 @@
   });
 
   function edit() {
-    const other = snap.editing;
-    if (other && other.path !== snap.selected && snap.dirty && !confirm(t('editor.discard', { path: other.path }))) return;
-    snap.stopEdit();
-    snap.startEdit();
+    snap.editShown((path) => confirm(t('editor.discard', { path })));
   }
   function done() {
     if (snap.dirty && !confirm(t('editor.discard', { path: snap.editing?.path ?? '' }))) return;
