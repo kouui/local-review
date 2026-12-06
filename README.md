@@ -1,90 +1,105 @@
 # local-review
 
-在浏览器里像 GitHub PR 一样 review agent 写的改动：你留评论或在聊天里提问，agent 用命令行读取并回复。不用 push，一个二进制，运行时只需要 `git`。
+**Review your AI coding agent's changes like a GitHub pull request: in your browser, on your machine, with nothing pushed.**
 
-![主界面：diff 中的评论和 agent 的回复，右侧是聊天](docs/ui.png)
+[![CI](https://github.com/kouui/local-review/actions/workflows/ci.yml/badge.svg)](https://github.com/kouui/local-review/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/kouui/local-review)](https://github.com/kouui/local-review/releases) [![Go](https://img.shields.io/github/go-mod/go-version/kouui/local-review)](go.mod) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## 安装
+You leave comments on the diff and submit a review. Your agent (Claude Code, or anything else that can run a shell command) reads them from the CLI, fixes the code and replies, and the page updates live. One Go binary; all it needs is `git`.
 
-- 从 [Releases](https://github.com/kouui/local-review/releases) 下载对应平台的二进制（Linux / macOS，amd64 / arm64；Windows 尽力支持），放到 `PATH` 里；
-- 或用 Go 1.24+：`go install github.com/kouui/local-review/cmd/local-review@latest`；
-- 或从源码：`git clone` 后 `make build`，得到 `./local-review`。
+![A diff with review threads the agent has answered, and the chat panel with an answer and suggested follow-ups (the UI in Chinese, its default; English is one click away)](docs/ui.png)
 
-`local-review version` 显示版本。
+## Why
 
-## 使用
+Agents write code faster than you can review it. The usual options are scrolling through `git diff` in a terminal and retyping file names and line numbers into the agent's prompt, or pushing a WIP branch and opening a PR just to get a review UI. **local-review** gives you the PR UI without the push: comment right where the problem is, and the agent gets each comment with its file, lines and code.
 
-在任意仓库或 worktree 里启动，浏览器会打开 review 页面：
+## Quick start
 
 ```sh
-local-review serve --base main    # 不加 --base 时以 origin/HEAD 为基准
+# Install a binary from Releases (Linux, macOS; Windows best-effort; amd64, arm64), e.g.
+curl -fsSL https://github.com/kouui/local-review/releases/download/v0.1.0/local-review_0.1.0_linux_amd64.tar.gz | tar xz local-review
+# or build it with Go 1.24+
+go install github.com/kouui/local-review/cmd/local-review@latest
+# Then, in the repo or worktree your agent works in, open the review page:
+local-review serve --base main    # without --base, the base is origin/HEAD
 ```
 
-1. 鼠标移到某一行点 **+** 写评论（拖动可选多行）。评论先是草稿，点 **提交 review** 后 agent 才看得到。
-2. agent 用命令行读评论、改代码、回复；页面会自动刷新显示回复。只有你能 **解决** 一个讨论。
-3. 一般性的问题用 **聊天**（快捷键 `c`）：消息立即发给 agent，不需要提交。
+Hover a line and click **+** to comment (drag for a range). Comments stay drafts until you click **Submit review**; then the agent sees them. Only you resolve a thread. No repo at hand? `docs/example/make-example.sh /tmp/tipcalc` makes one with a `feature/split-bill` branch to review.
 
-agent 端：
+## Connect your agent
+
+Paste this into `CLAUDE.md` (or `AGENTS.md`; any agent that runs shell commands can follow it):
+
+```markdown
+I review your changes in local-review, and only I resolve threads. Keep `local-review watch`
+running in the background; each line it prints means I'm waiting for you:
+- a review or a reply: run `local-review list`, make the changes, and answer every comment with
+  `local-review reply <id> -m "..."` (add --addressed when you changed the code).
+- a chat message: run `local-review chat` and answer with `local-review chat -m "..."`.
+```
+
+For Claude Code, also add this hook to `.claude/settings.json`: each prompt you send then carries a reminder of open comments and unanswered chat messages (the command prints nothing when nothing is waiting, or outside a repo).
+
+```json
+{"hooks": {"UserPromptSubmit": [
+  {"hooks": [{"type": "command", "command": "local-review status --hook"}]}
+]}}
+```
+
+## How it works
+
+1. **You** comment in the browser and submit, or ask in the chat. It all goes to a state file in the repo's git directory.
+2. **The agent** hears about it from `local-review watch`, reads it with `local-review list` or `local-review chat`, edits the code, and answers with `local-review reply` or `local-review chat -m`.
+3. **The page** shows the answers within seconds. You resolve the thread, or reply to send it back to the agent.
+
+## Features
+
+- **Every diff you need**: the branch vs its base (uncommitted and untracked files included), one commit at a time, uncommitted changes only, **since your last review**, against any commit, or a stack of branches (`stack.conf`). Side-by-side, hide whitespace, files grouped as code / tests / resources / project.
+- **Comments on lines, ranges, whole files, text or HTML elements.** When the code changes they move with it; when it's gone they're marked outdated.
+- **Chat with the agent** about the change, quoting code. It can offer follow-ups you send with one click, and the page shows whether an agent is watching.
+- **Snapshot view** of the working tree or any commit, with syntax highlighting, and a **rendered HTML preview** where you pick an element or select text to comment on.
+- **Edit in place**: a plain-text editor and file operations (new, rename/move, copy, delete to a restorable trash). Comments follow edits and renames.
+- **Many worktrees, one server**: run `local-review serve` in each; the first starts the server (port 7400), the others join it and appear in a switcher.
+- Dark mode (follows your system), Chinese and English UI, shortcuts (`r` refresh, `[` `]` commits, `f` files, `s` side-by-side, `c` chat).
+
+| Comment on a rendered page | Edit files without leaving the review |
+|---|---|
+| ![HTML preview with element and text comments](docs/html-preview.png) | ![The editor with unsaved changes and the file tree's menu](docs/editor.png) |
+
+## CLI
+
+| Command | What it does |
+|---|---|
+| `local-review serve --base main --no-open` | Serve this worktree's review page (`serve` is the default command) |
+| `local-review watch --once` | Print a line per submitted review, reply or chat message (`--once`: exit after the first) |
+| `local-review list --all --json` | Open comments as Markdown, or JSON ([schema](docs/schema/comments-v2.schema.json)); `--all` adds answered ones |
+| `local-review reply <id> --addressed -m "Fixed"` | Answer a comment; `--addressed`: the code changed; without `-m`, reads stdin |
+| `local-review chat -m "..." --suggest "Add a test"` | Answer the chat (`-m -` reads stdin); without `-m`, print it; `--working`: show you're on it |
+| `local-review status --hook` | Comment counts; with `--hook`, a reminder only when something is waiting |
+| `local-review worktrees` | The worktrees the server serves; `local-review detach` stops serving this one |
+| `local-review clean --dry-run` | Archive resolved threads, drop old snapshots, stop serving; `--all --force` discards everything |
+
+## Your code stays local
+
+The server listens on 127.0.0.1 only and makes no outbound requests. Nothing is committed or pushed:
+
+- `<git-dir>/local-review/state.json` holds a worktree's comments, reviews and chat (with `archive.json` and `trash/` next to it);
+- `refs/local-review/<review-id>` snapshots the working tree at each submitted review, for "since your last review" (your index and stash are untouched);
+- `~/.local-review/worktrees.json` (or `$LOCAL_REVIEW_HOME`) lists the worktrees the server brings back after a restart.
+
+## Development
+
+Go backend (`cmd/`, `internal/`); Svelte 5 + TypeScript UI in `web/`, built into `web/dist` (committed) and embedded in the binary.
 
 ```sh
-local-review watch                         # 每有 review 提交、回复或聊天消息就打印一行（--once：收到一个就退出）
-local-review list                          # 未处理的评论（--json 机器可读，--all 含已回复/已解决）
-local-review reply <id> --addressed -m "已修改"  # 回复评论；--addressed 表示已改代码，不带 -m 时从 stdin 读
-local-review chat                          # 读聊天，未回答的会标出
-local-review chat -m "回答" --suggest "跟进 1" --suggest "跟进 2"  # 回答，并给出可一键发送的跟进
-local-review chat -m - < answer.md         # 较长的回答从 stdin 读
-local-review chat --working                # 告诉对方 agent 正在处理（watch 会自动做）
-local-review status --hook                 # 有未处理评论时打印一行提醒，适合放进 Claude Code 的 hook
+make build         # the UI and ./local-review
+make test          # go vet, Go tests, UI type check and unit tests, repository checks
+make e2e           # Playwright end-to-end tests
+make dev           # Go server + Vite with hot reload on http://127.0.0.1:5173/
+scripts/smoke.sh   # the built binary through this README's commands, on the example repo
 ```
 
-工作结束后：
+How this project is developed (agents, PRs, reviews): [`docs/dev/workflow.md`](docs/dev/workflow.md). Pushing a `v*` tag releases every platform with goreleaser.
 
-```sh
-local-review clean --dry-run    # 先看看会清理什么
-local-review clean              # 归档已解决的讨论，只留最新的快照，清空回收站，停止服务这个 worktree
-local-review clean --all        # 丢弃这个 worktree 的整个 review（有草稿/待处理评论时需要 --force）
-```
+## License
 
-**多个 worktree 共用一个服务器**：在每个 worktree 里 `local-review serve`，第一个启动服务器（`--port`，默认 7400），其余的挂到它上面，页面左上角可切换。`local-review worktrees` 列出它们。
-
-**试一试**：`docs/example/make-example.sh /tmp/tipcalc` 生成一个示例仓库（一个 Kotlin 小项目和 `feature/split-bill` 分支），然后 `cd /tmp/tipcalc && local-review serve --base main`。
-
-## 主要功能
-
-**Diff 和快照。** Diff 视图有几种比较方式：所有提交 vs 基准分支（含未提交和未跟踪的文件）、逐个提交、未提交的改动、自上次 review 以来、和任意提交比较，以及 `stack.conf`（push-stack 格式）定义的分支栈。支持并排显示（`s`）、隐藏空白、按代码/测试/资源/项目分类（可在 git config 的 `local-review.tests`、`local-review.resources` 等里用 glob 覆盖）。快照视图浏览工作区或任意提交的文件，带语法高亮。
-
-**评论。** 评论可以针对行、整个文件、一段文字或 HTML 元素。文件改动后评论会跟着内容移动；内容没了就标为过期。提交过的文件上的评论固定在那个提交上。状态：草稿 → 待处理 → agent 已回复 / 已处理 → 已解决。`list --json` 的格式见 [`docs/schema/comments-v2.schema.json`](docs/schema/comments-v2.schema.json)。
-
-**HTML 预览评论。** 快照里的 `.html` 文件会渲染出来：**选元素** 点选页面上的元素评论（可以切到父/子元素），**选文字** 选中一段文字评论。评论编号显示在页面上和旁边的卡片里。页面在单独的端口上提供，只能访问 worktree 里的文件；**页面 JS** 可以关掉页面自己的脚本。
-
-![HTML 预览：页面上的元素和文字评论，旁边是讨论卡片](docs/html-preview.png)
-
-**文件操作和编辑器。** 在工作区快照里，右键文件树可以新建、重命名/移动、复制、粘贴、删除（删除的文件进 **回收站**，可恢复）；**编辑** 打开纯文本编辑器，Ctrl/⌘+S 保存。文件在磁盘上被改过时保存会询问重新加载还是覆盖。保存、移动后评论会跟着走。所有路径都限制在 worktree 内，`.git` 不可改。
-
-![编辑器：未保存的修改，以及文件树的右键菜单](docs/editor.png)
-
-界面默认中文，右上角可切换 English。快捷键：`r` 刷新，`[` `]` 切换提交，`f` 文件列表，`s` 并排，`c` 聊天。
-
-## 数据存在哪里
-
-- `<git-dir>/local-review/state.json`：评论、review 和聊天，每个 worktree 一份，不会被提交。旧格式（1）的文件会在第一次修改时自动转换，并备份为 `state.v1.bak.json`。
-- `<git-dir>/local-review/archive.json`：`clean` 归档的讨论；`trash/`：回收站；`watch.heartbeat`：`watch` 运行时的心跳。
-- `refs/local-review/<review-id>`：每次提交 review 时工作区的快照（用于“自上次 review 以来”），不会动你的 index 和 stash。
-- `~/.local-review/worktrees.json`（或 `$LOCAL_REVIEW_HOME`）：服务器挂载过的 worktree，重启后会重新提供。
-
-## 开发和测试
-
-后端是 Go（`cmd/`、`internal/`），界面是 `web/` 里的 Svelte 5 + TypeScript，构建到 `web/dist` 并嵌入二进制。`web/dist` 要提交，CI 会检查它是否和源码一致。
-
-```sh
-make build         # 安装 web 依赖，构建界面和 ./local-review
-make test          # go vet、Go 测试、界面类型检查和单元测试、仓库检查
-make e2e           # Playwright 端到端测试（先 npx --prefix web playwright install chromium）
-make dev           # Go 服务器 + Vite 热更新，打开 http://127.0.0.1:5173/
-make screenshots   # 重新生成 docs/ 里的截图
-scripts/smoke.sh   # 按上面“使用”一节，用构建出的二进制在示例仓库上跑一遍
-```
-
-开发的工作方式（agent 分工、PR 和 review 的处理流程）见 [`docs/dev/workflow.md`](docs/dev/workflow.md)。
-
-发布：推送 `v*` tag 后，GitHub Actions 用 goreleaser 构建各平台的二进制并发布到 Releases。
+[MIT](LICENSE)
