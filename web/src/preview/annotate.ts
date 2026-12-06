@@ -426,15 +426,39 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
       redraw();
     }
   }, true);
-  // Text mode: a selection gets a button to comment on it.
+  // Text mode: a selection gets a button to comment on it once it is made: when the mouse button
+  // goes up, or when the selection has stopped changing for a moment (the keyboard selects without
+  // a mouseup). While the mouse drags, the selection changes all the time: mouseup takes it then.
+  // A selection taken twice (by both) is drawn once, so the button stays where it is.
+  let dragging = false;
+  let settling: ReturnType<typeof setTimeout> | undefined;
+  function takeSelection() {
+    clearTimeout(settling);
+    if (mode !== 'text' || !ui) return;
+    const s = selected();
+    if (s) {
+      if (chosen && !chosen.picked && chosen.text.exact === s.text.exact && chosen.text.position === s.text.position) return;
+      chosen = { ...s, picked: false };
+    } else if (chosen && !chosen.picked) chosen = null;
+    else return;
+    draw();
+  }
+  document.addEventListener('mousedown', (e) => {
+    if (mode === 'text' && !inLayer(e)) dragging = true;
+  });
+  // A drag let go of outside the frame has no mouseup here; the next move without a button ends it.
+  document.addEventListener('mousemove', (e) => {
+    if (dragging && !e.buttons) dragging = false;
+  });
   document.addEventListener('mouseup', (e) => {
+    dragging = false;
     if (mode !== 'text' || !ui || inLayer(e)) return;
-    setTimeout(() => {
-      const s = selected();
-      if (s) chosen = { ...s, picked: false };
-      else if (chosen && !chosen.picked) chosen = null;
-      draw();
-    });
+    setTimeout(takeSelection);
+  });
+  document.addEventListener('selectionchange', () => {
+    if (mode !== 'text' || !ui || dragging) return;
+    clearTimeout(settling);
+    settling = setTimeout(takeSelection, 150);
   });
   // A link to another file of the same tree and revision: the UI opens that file, whatever kind of
   // file it is (only an HTML page would tell the UI where the frame went), so the frame stays.

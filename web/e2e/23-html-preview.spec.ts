@@ -201,6 +201,40 @@ test('selected text takes a comment, and is highlighted on the page', async ({ p
   expect(comments.find((c) => c.id === id)?.selector).toMatchObject({ type: 'text-quote', exact: 'splits bills' });
 });
 
+test('text selected with the keyboard takes a comment', async ({ page }) => {
+  const frame = await preview(page);
+  await page.getByTestId('pick-text').click();
+  const p = frame.locator('main > section > p').nth(1);
+  await expect(p).toHaveText('Rounding is always to the cent.');
+  // The keys go to the frame. Chromium's Shift+arrow extends a selection in text that isn't
+  // editable, but doesn't start one from a caret: select the "R" of "Rounding", then the keyboard
+  // selects the rest.
+  const select = async (from: number, to: number, key: string) => {
+    await p.evaluate((el, [a, b]) => getSelection()!.setBaseAndExtent(el.firstChild!, a, el.firstChild!, b), [from, to]);
+    for (let i = 1; i < 'Rounding'.length; i++) await page.keyboard.press(key);
+    await expect.poll(() => p.evaluate(() => getSelection()!.toString())).toBe('Rounding');
+  };
+  await p.click();
+  await select(0, 1, 'Shift+ArrowRight');
+  const button = frame.locator('local-review-layer button[data-comment]');
+  await expect(button).toHaveCount(1);
+  // A selection made empty takes its button away; selecting from the other end brings it back.
+  await p.evaluate(() => getSelection()!.collapseToEnd());
+  await expect(button).toHaveCount(0);
+  await select(8, 7, 'Shift+ArrowLeft');
+  await expect(button).toHaveCount(1);
+  await button.click();
+  await expect(page.getByTestId('preview-cards').getByTestId('form-where')).toHaveText('文字 "Rounding"');
+  await expect(button).toHaveCount(0);
+  const id = await addComment(page, 'Up or down?');
+  await expect(mark(frame, id)).toHaveClass(/text/);
+  const { comments } = await api<{ comments: { id: string; selector: { type: string; exact: string } }[] }>('/api/comments');
+  expect(comments.find((c) => c.id === id)?.selector).toMatchObject({ type: 'text-quote', exact: 'Rounding' });
+  // The tests after this one count the page's comments without it.
+  await api(`/api/comments/${id}/delete`, {});
+  ids.splice(ids.indexOf(id), 1);
+});
+
 test('an element comment follows its element when a sibling is inserted before it', async ({ page }) => {
   const frame = await preview(page);
   const id = ids[0];
