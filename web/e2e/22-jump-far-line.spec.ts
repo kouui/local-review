@@ -20,8 +20,10 @@ test('a reference to a line beyond the first chunk scrolls to it', async ({ page
     const msg = page.getByTestId('chat').getByTestId('chat-msg').filter({ hasText: 'Far down' });
     await msg.locator('.ref-chip').click();
     const row = page.locator(`[data-testid=viewer] tr.ln[data-line="${LINE}"]`);
-    await expect(row).toBeInViewport({ timeout: 30_000 }); // 39,000 rows take a while to render on a busy machine
-    await expect(row).toHaveClass(/\bsel\b/);
+    // The line lights up for 2 s as it is scrolled to: look for that first, as rendering 39,000
+    // rows can take long enough on a busy machine for a later look to miss it.
+    await expect(row).toHaveClass(/\bsel\b/, { timeout: 30_000 });
+    await expect(row).toBeInViewport();
   } finally {
     rmSync(abs, { force: true });
     await page.getByRole('button', { name: 'Diff', exact: true }).click();
