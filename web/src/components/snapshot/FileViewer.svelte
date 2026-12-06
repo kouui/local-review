@@ -32,6 +32,11 @@
     void text;
     shown = CHUNK;
   });
+  // A jump to a line further down renders through it now, instead of a chunk a frame.
+  $effect(() => {
+    const r = ui.revealLine;
+    if (r && r.file === path && r.line > shown) shown = Math.ceil(r.line / CHUNK) * CHUNK;
+  });
   $effect(() => {
     if (shown >= lines.length) return;
     const id = requestAnimationFrame(() => (shown += CHUNK));

@@ -34,8 +34,7 @@ export async function jumpToRef(app: App, r: Ref) {
   }
   const sec = await revealFile(app, f);
   if (!sec || !r.current_line) return;
-  await tick();
-  const row = sec.querySelector(`tr.ln[data-${side === 'old' ? 'o' : 'n'}="${r.current_line}"]`);
+  const row = await rendered(sec, `tr.ln[data-${side === 'old' ? 'o' : 'n'}="${r.current_line}"]`);
   row?.scrollIntoView({ block: 'center' });
   ui.flashRange({ file: f.path, side, start: r.current_start || r.current_line, end: r.current_line });
 }
@@ -54,8 +53,23 @@ async function jumpInSnapshot(app: App, r: Ref) {
     return;
   }
   if (!r.current_line) return;
-  await tick();
-  const row = document.querySelector(`[data-testid=viewer] tr.ln[data-line="${r.current_line}"]`);
+  ui.revealLine = { file: t0.path, line: r.current_line };
+  const row = await rendered(document, `[data-testid=viewer] tr.ln[data-line="${r.current_line}"]`);
+  ui.revealLine = null;
   row?.scrollIntoView({ block: 'center' });
   ui.flashRange({ file: t0.path, side: 'new', start: r.current_start || r.current_line, end: r.current_line });
+}
+
+/**
+ * The element a selector finds once it is on the page. A line far down a big file isn't rendered
+ * at first (see FileViewer, and UiStore.revealLine): this waits for it, up to a limit.
+ */
+async function rendered(root: ParentNode, selector: string, ms = 10_000): Promise<Element | null> {
+  await tick();
+  const end = performance.now() + ms;
+  for (;;) {
+    const el = root.querySelector(selector);
+    if (el || performance.now() > end) return el;
+    await new Promise((ok) => requestAnimationFrame(ok));
+  }
 }

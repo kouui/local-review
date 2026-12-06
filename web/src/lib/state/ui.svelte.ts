@@ -51,6 +51,8 @@ export class UiStore {
   /** A range lit up for a moment (a hovered thread, a jump from the chat). */
   hover = $state.raw<Range | null>(null);
   flash = $state.raw<Range | null>(null);
+  /** A line a jump is going to in the Snapshot view: the viewer renders at least that far. */
+  revealLine = $state.raw<{ file: string; line: number } | null>(null);
   /** Threads the reviewer unfolded (resolved ones start folded). */
   unfolded = new SvelteSet<string>();
   /** The file whose header is at the top of the page. */
