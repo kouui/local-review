@@ -31,14 +31,17 @@
 
   async function send(text?: string) {
     const fromInput = text === undefined;
-    const body = (fromInput ? ui.chatText : text).trim();
+    const typed = ui.chatText;
+    const body = (fromInput ? typed : text).trim();
     if (!body || sending) return;
     sending = true;
     error = '';
     try {
       const ref = fromInput && ui.chatRef ? ui.chatRef : null;
       await review.sendChat({ body, branch: ref ? ref.branch : diff.reviewBranch, ref });
-      if (fromInput) {
+      // The box stays editable while the message goes out: only clear what was sent, not
+      // anything the reviewer typed or referenced in the meantime.
+      if (fromInput && ui.chatText === typed && ui.chatRef === ref) {
         ui.chatText = '';
         ui.chatRef = null;
       }
