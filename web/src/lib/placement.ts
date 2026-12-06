@@ -2,12 +2,29 @@
 // (when its line isn't on the page, or it is about the whole file or a quote), with the other
 // files not in this diff, or with the general (file-less) threads.
 //
-// A comment on the live files (rev "worktree") belongs on the new side. A comment on a commit
-// belongs on the side that shows that commit: the old side when it is the view's old revision,
-// the new side when it is the view's new one (one commit's view); anywhere else the same line
-// number is other code, so it goes with the files not in this diff.
+// A comment belongs on the side of the diff that shows its revision (see sideFor); anywhere else
+// the same line number is other code, so it goes with the files not in this diff.
 import { shownLines } from './diffrows';
-import { WORKTREE, type Comment, type FileDiff } from './types';
+import { WORKTREE, type Comment, type FileDiff, type Side } from './types';
+
+/** What sideFor needs of a diff view. */
+export interface ViewRevs {
+  mode: string;
+  old_rev: string;
+  new_rev: string;
+}
+
+/**
+ * The side of a diff view that shows a revision, or null when neither does. A comment on a commit
+ * is on the old side when that commit is the view's old revision, on the new side when it is the
+ * new one (one commit's view). One on the live files (rev "worktree") is on the new side, which
+ * shows them (or, for a stack branch, the branch's live content, where its comments were made),
+ * except in one commit's view: that new side is history, where its line numbers are other code.
+ */
+export function sideFor(rev: string, v: ViewRevs): Side | null {
+  if (rev === WORKTREE) return v.mode === 'commit' ? null : 'new';
+  return rev === v.new_rev ? 'new' : rev === v.old_rev ? 'old' : null;
+}
 
 export interface FilePlacement {
   /** Threads under a line, by slot: "o:<old line>" or "n:<new line>". */
@@ -27,7 +44,7 @@ export function slotKey(side: 'old' | 'new', line: number): string {
 }
 
 export function placeComments(
-  files: FileDiff[], comments: Comment[], oldRev: string, newRev: string, rendered: (f: FileDiff) => boolean,
+  files: FileDiff[], comments: Comment[], view: ViewRevs, rendered: (f: FileDiff) => boolean,
 ): Placement {
   const byNew = new Map<string, FileDiff>(), byOld = new Map<string, FileDiff>();
   for (const f of files) {
@@ -42,7 +59,7 @@ export function placeComments(
       out.general.push(c);
       continue;
     }
-    const side = t.rev === WORKTREE || t.rev === newRev ? 'new' : t.rev === oldRev ? 'old' : null;
+    const side = sideFor(t.rev, view);
     const f = side === 'new' ? byNew.get(t.path) : side === 'old' ? byOld.get(t.path) : undefined;
     if (!f || !side) {
       out.other.push(c);

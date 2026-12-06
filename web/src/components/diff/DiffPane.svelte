@@ -15,7 +15,7 @@
 
   const branch = $derived(diff.reviewBranch ?? meta.branch);
   const comments = $derived(review.comments.filter((c) => visibleOn(c, branch)));
-  const placement = $derived(diff.view ? placeComments(diff.view.files, comments, diff.view.old_rev, diff.view.new_rev, (f) => diff.rendered(f)) : null);
+  const placement = $derived(diff.view ? placeComments(diff.view.files, comments, diff.view, (f) => diff.rendered(f)) : null);
   const files = $derived(diff.view?.files ?? []);
 
   // The file whose header is at the top of the page, for the tree.

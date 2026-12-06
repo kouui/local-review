@@ -1,7 +1,8 @@
 import { tick } from 'svelte';
 import { t } from '../i18n/index.svelte';
 import { locText } from '../location';
-import { WORKTREE, type Ref } from '../types';
+import { sideFor } from '../placement';
+import type { Ref } from '../types';
 import type { App } from './app.svelte';
 import { revealFile } from './reveal';
 
@@ -23,9 +24,9 @@ export async function jumpToRef(app: App, r: Ref) {
   // look for the reference only in the view that load produces.
   await diff.settled();
   const v = diff.view;
-  // A reference to a commit's file belongs to the side showing that commit, as in placeComments:
-  // the same line number in another revision is other code.
-  const side = !v ? null : t0.rev === WORKTREE || t0.rev === v.new_rev ? 'new' : t0.rev === v.old_rev ? 'old' : null;
+  // A reference belongs to the side showing its revision, as in placeComments: the same line
+  // number in another revision is other code.
+  const side = v ? sideFor(t0.rev, v) : null;
   const f = side ? v?.files.find((x) => (side === 'old' ? x.old_path : x.new_path) === t0.path) : undefined;
   if (!f || !side || r.outdated || (r.branch && r.branch !== (diff.reviewBranch ?? meta.branch))) {
     ui.showBanner(r.outdated ? 'banner.refChanged' : 'banner.refNotInView', where);

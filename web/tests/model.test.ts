@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { kindOf, sortByKind, sumLines } from '../src/lib/kinds';
 import { linesLabel } from '../src/lib/labels';
-import { placeComments, visibleOn } from '../src/lib/placement';
+import { placeComments, sideFor, visibleOn } from '../src/lib/placement';
 import { reconcile } from '../src/lib/state/review.svelte';
 import { splitText } from '../src/lib/text';
 import { allDirs, dirsOf, fileTree, isDir } from '../src/lib/tree';
@@ -62,7 +62,7 @@ describe('placeComments', () => {
       comment('elsewhere', { ...on('Z.kt', 'new'), current_line: 1 }),
       comment('commit', { ...on('A.kt', null, 'r0'), current_line: 5 }),
     ];
-    const p = placeComments(files, cs, 'r1', 'worktree', rendered);
+    const p = placeComments(files, cs, { mode: 'branch', old_rev: 'r1', new_rev: 'worktree' }, rendered);
     expect(p.general.map((c) => c.id)).toEqual(['general']);
     expect(p.other.map((c) => c.id)).toEqual(['staleold', 'elsewhere', 'commit']);
     const a = p.files.get('A.kt')!;
@@ -75,12 +75,22 @@ describe('placeComments', () => {
 
   it('puts a comment on a commit on the side that shows that commit', () => {
     const cs = [comment('mine', { ...on('A.kt', null, 'c1'), current_line: 5 }), comment('old', { ...on('A.kt', 'old', 'c1'), current_line: 5 })];
-    const p = placeComments(files, cs, 'c0', 'c1', rendered);
+    const p = placeComments(files, cs, { mode: 'commit', old_rev: 'c0', new_rev: 'c1' }, rendered);
     expect(p.files.get('A.kt')!.lines.get('n:5')!.map((c) => c.id)).toEqual(['mine', 'old']);
   });
 
+  it('keeps comments on the live files off the new side of one commit, but not of a stack branch', () => {
+    const cs = [comment('live', { ...on('A.kt', 'new'), current_line: 5 })];
+    const commit = placeComments(files, cs, { mode: 'commit', old_rev: 'c0', new_rev: 'c1' }, rendered);
+    expect(commit.other.map((c) => c.id)).toEqual(['live']);
+    const stack = placeComments(files, cs, { mode: 'stack', old_rev: 'c0', new_rev: 'c1' }, rendered);
+    expect(stack.files.get('A.kt')!.lines.get('n:5')!.map((c) => c.id)).toEqual(['live']);
+    expect(sideFor('worktree', { mode: 'compare', old_rev: 'c0', new_rev: 'worktree' })).toBe('new');
+    expect(sideFor('c9', { mode: 'commit', old_rev: 'c0', new_rev: 'c1' })).toBeNull();
+  });
+
   it('puts threads of a file whose lines are not on the page above it', () => {
-    const p = placeComments(files, [comment('x', { ...on('A.kt', 'new'), current_line: 5 })], 'r1', 'worktree', () => false);
+    const p = placeComments(files, [comment('x', { ...on('A.kt', 'new'), current_line: 5 })], { mode: 'branch', old_rev: 'r1', new_rev: 'worktree' }, () => false);
     expect(p.files.get('A.kt')!.outside.map((c) => c.id)).toEqual(['x']);
   });
 
