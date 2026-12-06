@@ -284,8 +284,8 @@ func (w *gitWorkspace) Mkdir(rel string) error {
 	return e.dir.Mkdir(e.name, 0o777)
 }
 
-// pair opens the entries at from (which must exist) and to (which must not, unless it is the
-// same file under another spelling, as on a case-insensitive disk), refusing to put a folder
+// pair opens the entries at from (which must exist) and to (which must not, unless it is from
+// itself in another letter case, as on a case-insensitive disk), refusing to put a folder
 // inside itself.
 func (w *gitWorkspace) pair(from, to string) (src, dst *entry, err error) {
 	if src, err = w.entry(from, false); err != nil {
@@ -306,7 +306,7 @@ func (w *gitWorkspace) pair(from, to string) (src, dst *entry, err error) {
 		return nil, nil, err
 	}
 	if di, err := dst.dir.Lstat(dst.name); err == nil {
-		if !os.SameFile(si, di) || src.real == dst.real {
+		if !caseAlias(src, dst, si, di) {
 			return fail(fmt.Errorf("%w: %s", fs.ErrExist, to))
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -316,6 +316,31 @@ func (w *gitWorkspace) pair(from, to string) (src, dst *entry, err error) {
 		return fail(fmt.Errorf("%w: %s can't go inside itself", ErrInvalidPath, from))
 	}
 	return src, dst, nil
+}
+
+// caseAlias says if dst, which exists, is src's own directory entry spelled in another letter
+// case (as a case-insensitive disk finds it), not another name for the same file: a hard link
+// is the same file too, and renaming one link onto another leaves both names in place.
+func caseAlias(src, dst *entry, si, di fs.FileInfo) bool {
+	if src.real == dst.real || !strings.EqualFold(src.real, dst.real) || !os.SameFile(si, di) {
+		return false
+	}
+	// Found only by folding case: the directory has no entry spelled exactly so.
+	d, err := dst.dir.Open(".")
+	if err != nil {
+		return false
+	}
+	defer d.Close()
+	names, err := d.Readdirnames(-1)
+	if err != nil {
+		return false
+	}
+	for _, n := range names {
+		if n == dst.name {
+			return false
+		}
+	}
+	return true
 }
 
 // Rename renames or moves an entry (a symlink is moved, not what it leads to). to must not

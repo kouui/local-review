@@ -323,6 +323,70 @@ func TestFileOperations(t *testing.T) {
 	}
 }
 
+// Another hard link to the same file is a taken name, not the file under another spelling: on
+// Unix, renaming one link onto another succeeds and leaves both names in place. Only a change
+// of letter case on a case-insensitive disk renames onto what is there already.
+func TestRenameOntoAHardLinkIsRefused(t *testing.T) {
+	ws, root, _ := fsFixture(t)
+	at := func(p string) string { return filepath.Join(root, filepath.FromSlash(p)) }
+	if err := os.Link(at("a.txt"), at("dir/a-link.txt")); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	link := func(to string) {
+		t.Helper()
+		if err := os.Link(at("a.txt"), at(to)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link("b.txt")
+	// The same name in another case is a second entry where the disk tells case apart.
+	caseSensitive := true
+	if _, err := os.Lstat(at("A.TXT")); err == nil {
+		caseSensitive = false
+	} else {
+		link("A.txt")
+	}
+	for _, to := range []string{"b.txt", "dir/a-link.txt", "A.txt"} {
+		if to == "A.txt" && !caseSensitive {
+			continue
+		}
+		if err := ws.Rename("a.txt", to); !errors.Is(err, fs.ErrExist) {
+			t.Errorf("Rename(a.txt, %s) onto a hard link: %v; want fs.ErrExist", to, err)
+		}
+		if err := ws.Copy("a.txt", to); !errors.Is(err, fs.ErrExist) {
+			t.Errorf("Copy(a.txt, %s) onto a hard link: %v; want fs.ErrExist", to, err)
+		}
+		for _, p := range []string{"a.txt", to} {
+			if _, err := os.Lstat(at(p)); err != nil {
+				t.Errorf("after Rename(a.txt, %s): %s is gone: %v", to, p, err)
+			}
+		}
+	}
+	if caseSensitive {
+		t.Log("case-sensitive disk: a rename that only changes case is not tried")
+		return
+	}
+	if err := ws.Rename("dir/sub/c.txt", "dir/sub/C.txt"); err != nil {
+		t.Fatalf("a rename that only changes case: %v", err)
+	}
+	if names := entries(t, at("dir/sub")); len(names) != 1 || names[0] != "C.txt" {
+		t.Errorf("after the case-only rename dir/sub has %v; want [C.txt]", names)
+	}
+}
+
+func entries(t *testing.T, dir string) []string {
+	t.Helper()
+	des, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, d := range des {
+		names = append(names, d.Name())
+	}
+	return names
+}
+
 func TestCopyAllAcrossDisks(t *testing.T) {
 	// move's fallback for another disk: copy (links as links), then remove.
 	src := filepath.Join(t.TempDir(), "src")
