@@ -15,7 +15,7 @@ git clone git@github.com:kouui/local-review.git ~/tools/local-review
 cd ~/tools/local-review && go build -o ~/.local/bin/local-review ./cmd/local-review   # anywhere on PATH
 ```
 
-(or `go install github.com/kouui/local-review/cmd/local-review@latest`). The Python version, `local_review.py`, is still in the repository until it is removed, but it no longer reads the review state this version writes (see [Storage](#storage)): don't use both on one worktree.
+(or `go install github.com/kouui/local-review/cmd/local-review@latest`).
 
 ## Use
 
@@ -199,7 +199,6 @@ npm --prefix web test           # the UI's logic: highlighting, markdown, diff r
                                 #   against its JSON Schema (vitest)
 npm --prefix web run e2e        # end to end in Chromium against the real binary (Playwright;
                                 #   first: npx --prefix web playwright install chromium)
-python3 test_local_review.py    # the Python version (until it is removed)
 scripts/smoke.sh                # the built binary, run from outside the repo with no Node, serves the UI on :7400
 ```
 

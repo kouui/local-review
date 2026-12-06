@@ -17,9 +17,6 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       - name: git identity (tests make commits)
         run: |
           git config --global user.name ci
@@ -43,8 +40,8 @@ jobs:
           git status --porcelain --untracked-files=all -- web/dist
           test -z "$(git status --porcelain --untracked-files=all -- web/dist)" || {
             echo "web/dist differs from a fresh build: run 'make web' and commit web/dist"; git diff --stat -- web/dist; exit 1; }
-      - name: Python tests (until the Python version is removed)
-        run: python3 test_local_review.py
+      - name: no Python, no stale docs (scripts/check-repo.sh)
+        run: scripts/check-repo.sh
       - name: smoke test of the built binary (no Node at run time)
         run: scripts/smoke.sh
       - name: Playwright browser
