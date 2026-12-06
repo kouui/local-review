@@ -1,9 +1,9 @@
 // The plain-text editor of the Snapshot view's working tree: a file made from the tree's menu,
 // edited and saved with Ctrl+S (the disk has what the editor had); a save that finds the file
-// changed on disk asks whether to reload or overwrite; a save that lands after a revision is
-// picked leaves that revision shown; a new file made while another has unsaved edits asks before
-// the editor drops them; files that change on disk while shown are
-// flagged, and so is the tree when files come and go.
+// changed on disk asks whether to reload or overwrite, but not once its editor is discarded for
+// another file's; a save that lands after a revision is picked leaves that revision shown; a new
+// file made while another has unsaved edits asks before the editor drops them; files that change
+// on disk while shown are flagged, and so is the tree when files come and go.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
@@ -192,6 +192,62 @@ test('reload after a conflict found while another file is shown reloads the edit
   await page.unroute('**/api/file');
   rmSync(join(env.repo, a));
   rmSync(join(env.repo, b));
+});
+
+test('a save refused after its editor was discarded leaves the next file in the editor alone', async ({ page }) => {
+  const a = `${DIR}/gone-a.txt`;
+  const b = `${DIR}/gone-b.txt`;
+  writeFileSync(join(env.repo, a), 'a as read\n');
+  writeFileSync(join(env.repo, b), 'b as read\n');
+  // A's save waits here until released; B's goes straight through.
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  await page.route('**/api/file', async (route) => {
+    const req = route.request();
+    if (req.method() === 'PUT' && req.postDataJSON().path === a) await held;
+    await route.fallback();
+  });
+  try {
+    await open(page);
+    await snapshotView(page);
+    await edit(page, a);
+    await page.getByTestId('editor-text').fill('a as edited\n');
+    const savedA = page.waitForResponse((r) => r.url().includes('/api/file') && r.request().method() === 'PUT');
+    await page.keyboard.press('Control+s');
+    await expect(page.locator('[data-act="save"]')).toBeDisabled();
+
+    // A's editor is discarded and B is edited while A's save is still on its way.
+    page.once('dialog', (d) => void d.accept());
+    await page.locator('[data-act="stop-edit"]').click();
+    await expect(page.getByTestId('editor')).toBeHidden();
+    await edit(page, b);
+    await page.getByTestId('editor-text').fill('b as edited\n');
+    // A's save in flight doesn't hold up B's.
+    await expect(page.locator('[data-act="save"]')).toBeEnabled();
+
+    // A changes on disk before its save gets there: refused, but nothing asks, as A isn't edited.
+    writeFileSync(join(env.repo, a), 'a as on disk\n');
+    release();
+    expect((await savedA).status()).toBe(409);
+    const dialog = page.getByTestId('conflict-dialog');
+    await page.waitForTimeout(300);
+    await expect(dialog).toBeHidden();
+    await expect(page.getByTestId('save-error')).toBeHidden();
+
+    // B saves as usual, and A keeps what is on disk.
+    const savedB = page.waitForResponse((r) => r.url().includes('/api/file') && r.request().method() === 'PUT');
+    await page.keyboard.press('Control+s');
+    expect((await savedB).status()).toBe(200);
+    await expect(page.getByTestId('dirty')).toBeHidden();
+    await expect(dialog).toBeHidden();
+    expect(disk(b)).toBe('b as edited\n');
+    expect(disk(a)).toBe('a as on disk\n');
+  } finally {
+    release();
+    await page.unroute('**/api/file');
+    rmSync(join(env.repo, a), { force: true });
+    rmSync(join(env.repo, b), { force: true });
+  }
 });
 
 test('a save that lands after a revision of the same file is picked leaves that revision shown', async ({ page }) => {

@@ -50,7 +50,9 @@ export class SnapshotStore {
   /** The file in the editor (it stays there while other files are viewed), or null. */
   editing = $state<Editing | null>(null);
   dirty = $derived(!!this.editing && this.editing.text !== this.editing.saved);
-  saving = $state(false);
+  /** The editor whose save is in flight: busy only while it is still the one open. */
+  private savingFor = $state.raw<Editing | null>(null);
+  saving = $derived(!!this.savingFor && this.savingFor === this.editing);
   saveError = $state<string | null>(null);
   /** A save found the file changed on disk: its hash there now. */
   conflict = $state<{ hash: string } | null>(null);
@@ -316,38 +318,47 @@ export class SnapshotStore {
     this.conflict = null;
   }
 
-  /** Saves the editor's text, if the file is still what it was read as (force: whatever it is). */
+  /**
+   * Saves the editor's text, if the file is still what it was read as (force: whatever it is).
+   * What comes back is about that editor: if it was closed or replaced meanwhile, the editor open
+   * now is left as it is (no conflict or error of the old one's to answer).
+   */
   async save(force = false): Promise<void> {
     const e = this.editing;
     if (!e || this.saving) return;
     const text = e.text;
-    this.saving = true;
+    this.savingFor = e;
     this.saveError = null;
     this.epoch++;
     try {
       const fc = await api.save(e.path, e.crlf ? text.replace(/\n/g, '\r\n') : text, force ? '*' : e.hash);
       this.epoch++;
-      e.hash = fc.hash;
-      e.saved = text;
-      this.conflict = null;
+      const current = this.editing === e;
+      if (current) {
+        e.hash = fc.hash;
+        e.saved = text;
+        this.conflict = null;
+      }
       // It is shown only while the working tree's copy is: a revision picked meanwhile (the same
       // file in it, too) keeps its own content, and the read of it in flight.
-      if (this.rev === '' && this.selected === fc.path) {
+      if (current && this.rev === '' && this.selected === fc.path) {
         this.fileSeq++;
         this.content = fc;
         this.seen(fc);
         void this.loadAnchors();
       } else if (this.diskFile?.path === fc.path) {
         // Still, what is on disk is what was saved: back in the working tree, the editor's file
-        // isn't flagged as changed there while it is read again.
+        // isn't flagged as changed there while it is read again (and a file whose editor was
+        // closed meanwhile is, as what is shown isn't what was saved).
         this.diskFile = { path: fc.path, hash: fc.hash };
       }
       this.onCommentsMoved?.();
     } catch (err) {
+      if (this.editing !== e) return;
       if (err instanceof ApiError && err.status === 409) this.conflict = { hash: String(err.body.hash ?? '') };
       else this.saveError = (err as Error).message;
     } finally {
-      this.saving = false;
+      if (this.savingFor === e) this.savingFor = null;
     }
   }
 
