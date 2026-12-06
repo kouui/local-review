@@ -161,9 +161,10 @@ func TestElementsEndAsTheBrowserEndsThem(t *testing.T) {
 }
 
 func TestPageText(t *testing.T) {
-	src := "<p>Fish &amp; chips\r\n<b>to go</b></p><script>var x = '<b>';</script><p>caf&eacute; &copy;2026 &nope; a&b</p>"
+	src := "<p>Fish &amp; chips\r\n<b>to go</b></p><script>var x = '<b>';</script><p>caf&eacute; &copy;2026 &nope; a&b</p>" +
+		"<p>&copy2026 x &#169 y &#128 &notit; &ampamp &#59;</p>"
 	p := parsePage(src)
-	if want := "Fish & chips\nto gocafé ©2026 &nope; a&b"; p.text != want {
+	if want := "Fish & chips\nto gocafé ©2026 &nope; a&b©2026 x © y € ¬it; &amp ;"; p.text != want {
 		t.Fatalf("text %q, want %q", p.text, want)
 	}
 	for i := range p.text {
@@ -177,6 +178,10 @@ func TestPageText(t *testing.T) {
 		{"& chips", "", "&amp; chips"},
 		{"café", "", "caf&eacute;"},
 		{"a&b", "", "a&b"},
+		{"©2026", "a&b", "&copy2026"},
+		{"x © y", "", "x &#169 y"},
+		{"€ ¬it;", "", "&#128 &notit;"},
+		{"&amp", "", "&ampamp"},
 	} {
 		q, err := PageQuote(src, &Quote{Exact: c.exact, Prefix: c.prefix})
 		if err != nil || q.Exact != c.want {

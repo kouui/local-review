@@ -5,7 +5,6 @@ package anchor
 // browser shows it (so text selected on the rendered page can be found in the source).
 
 import (
-	"bytes"
 	"fmt"
 	"path"
 	"regexp"
@@ -265,19 +264,38 @@ func (p *page) addText(text *strings.Builder, raw []byte, at int) {
 			i++
 			continue
 		case c == '&':
-			if j := bytes.IndexByte(raw[i:min(len(raw), i+40)], ';'); j > 1 {
-				ref := string(raw[i : i+j+1])
-				if dec := html.UnescapeString(ref); dec != ref {
-					emit(dec, at+i, at+i+j+1)
-					i += j + 1
-					continue
-				}
+			if dec, n := charRef(raw[i:]); n > 0 {
+				emit(dec, at+i, at+i+n)
+				i += n
+				continue
 			}
 		}
 		_, size := utf8.DecodeRune(raw[i:])
 		emit(string(raw[i:i+size]), at+i, at+i+size)
 		i += size
 	}
+}
+
+// refRun is what a character reference can be made of: a name or a number, and a semicolon.
+var refRun = regexp.MustCompile(`^&(?:#[xX]?[0-9A-Fa-f]{1,10}|[A-Za-z][A-Za-z0-9]{0,40});?`)
+
+// charRef decodes the character reference at the start of b, if there is one, as a browser does
+// in text: with or without its semicolon (&copy2026 is ©2026, &#169 is ©), the longest name that
+// is one. n is how many bytes it takes; 0 if b doesn't start with a reference.
+func charRef(b []byte) (dec string, n int) {
+	run := string(refRun.Find(b))
+	all := html.UnescapeString(run)
+	if all == run {
+		return "", 0
+	}
+	// The reference is the shortest start of the run that decodes to what the whole run does,
+	// the rest of the run being text after it.
+	for n = 2; n <= len(run); n++ {
+		if d := html.UnescapeString(run[:n]); d != run[:n] && d+run[n:] == all {
+			return d, n
+		}
+	}
+	return "", 0
 }
 
 func attr(n *html.Node, key string) string {
