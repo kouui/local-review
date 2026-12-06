@@ -345,16 +345,26 @@ export class SnapshotStore {
     }
   }
 
-  /** Reads the file shown again; in the editor, its text replaces the edits. */
-  async reloadFile(): Promise<void> {
-    const path = this.selected;
+  /**
+   * Reads a file again (by default the one shown) and shows it in the working tree; when it is
+   * the file in the editor, its text replaces the edits.
+   */
+  async reloadFile(path = this.selected): Promise<void> {
     if (!path) return;
     this.conflict = null;
-    await this.open(path);
-    if (this.editing?.path === path) {
-      this.editing = null;
-      this.startEdit();
-    }
+    const edited = this.editing?.path === path;
+    if (edited) this.editing = null;
+    if (this.rev === '' && this.tree) await this.open(path);
+    else await this.goto('', path);
+    if (edited) this.startEdit();
+  }
+
+  /**
+   * Drops the editor's edits for its file as it is on disk (a save's conflict is about that
+   * file, which needn't be the one shown): it is shown again, in the editor.
+   */
+  async reloadEdited(): Promise<void> {
+    if (this.editing) await this.reloadFile(this.editing.path);
   }
 
   /** Runs a file operation, then reads the tree again. */

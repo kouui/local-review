@@ -22,7 +22,7 @@
   {/if}
   <div class="btns">
     <button onclick={() => (snap.conflict = null)}>{t('cancel')}</button>
-    <button onclick={() => void snap.reloadFile()} data-act="conflict-reload">{t('editor.conflictReload')}</button>
+    <button onclick={() => void snap.reloadEdited()} data-act="conflict-reload">{t('editor.conflictReload')}</button>
     <button class="primary" onclick={() => void snap.save(true)} disabled={snap.saving} data-act="conflict-overwrite">{t('editor.conflictOverwrite')}</button>
   </div>
 </dialog>

@@ -145,6 +145,54 @@ test('overwrite refuses a file changed on disk into one the editor does not open
   rmSync(join(env.repo, path));
 });
 
+test('reload after a conflict found while another file is shown reloads the edited file, not the one shown', async ({ page }) => {
+  const a = `${DIR}/held-a.txt`;
+  const b = `${DIR}/held-b.txt`;
+  writeFileSync(join(env.repo, a), 'a as read\n');
+  writeFileSync(join(env.repo, b), 'b as it is\n');
+  // The save waits here until released, so the user can go on to another file meanwhile.
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  await page.route('**/api/file', async (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    await held;
+    await route.continue();
+  });
+  await open(page);
+  await snapshotView(page);
+  await edit(page, a);
+  await page.getByTestId('editor-text').fill('a as edited\n');
+  const saved = page.waitForResponse((r) => r.url().includes('/api/file') && r.request().method() === 'PUT');
+  await page.keyboard.press('Control+s');
+  await openFile(page, b);
+  await expect(page.getByTestId('viewer')).toContainText('b as it is');
+
+  // A changes on disk before the save gets there: it is refused, and asks about A.
+  writeFileSync(join(env.repo, a), 'a as on disk\n');
+  release();
+  expect((await saved).status()).toBe(409);
+  const dialog = page.getByTestId('conflict-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(a);
+  await dialog.locator('[data-act="conflict-reload"]').click();
+  await expect(dialog).toBeHidden();
+
+  // Reload is about A: it is shown again, in the editor, with what is on disk and no edits.
+  await expect(page.getByTestId('snap-file')).toHaveAttribute('data-path', a);
+  await expect(page.getByTestId('editor-text')).toHaveValue('a as on disk\n');
+  await expect(page.getByTestId('dirty')).toBeHidden();
+  await expect(page.locator(`aside [data-path="${a}"] .dirty`)).toHaveCount(0);
+  expect(disk(a)).toBe('a as on disk\n');
+  // B is as it was.
+  expect(disk(b)).toBe('b as it is\n');
+  await openFile(page, b);
+  await expect(page.getByTestId('viewer')).toContainText('b as it is');
+
+  await page.unroute('**/api/file');
+  rmSync(join(env.repo, a));
+  rmSync(join(env.repo, b));
+});
+
 test('leaving the page with unsaved edits asks first', async ({ page }) => {
   await open(page);
   await snapshotView(page);
