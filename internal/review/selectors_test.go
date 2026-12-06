@@ -159,3 +159,22 @@ func TestFileCommentsDontReadTheFile(t *testing.T) {
 		t.Fatalf("annotation %+v, read %v", c.Annotation, w.read)
 	}
 }
+
+// A quote made from another one (a chat reference turned into a comment) is the same occurrence
+// even when the file has moved since: its context picks it, not its old position.
+func TestQuoteFromAQuoteKeepsItsOccurrence(t *testing.T) {
+	f := setup(t)
+	f.Write("notes.txt", "alpha TODO one\nbeta TODO two\n")
+	ref := f.add(at("x", "notes.txt", "", map[string]any{"type": "text-quote", "exact": "TODO", "position": 20})).Selector.Quote
+	eq(t, ref.Position, 20)
+	// Lines above push the second TODO past where the first one is now.
+	f.Write("notes.txt", "a much longer first line\nalpha TODO one\nbeta TODO two\n")
+	again := func(sel map[string]any) *Comment { return f.add(at("y", "notes.txt", "", sel)) }
+	q := again(map[string]any{"type": "text-quote", "exact": ref.Exact, "prefix": ref.Prefix, "suffix": ref.Suffix, "position": ref.Position})
+	eq(t, q.Selector.Suffix[:4], " two")
+	// Without the context the old position decides, which is the other occurrence now.
+	eq(t, again(map[string]any{"type": "text-quote", "exact": ref.Exact, "position": ref.Position}).Selector.Suffix[:4], " one")
+	if _, err := f.repo.AddComment(at("z", "notes.txt", "", map[string]any{"type": "text-quote", "exact": "TODO", "prefix": 3})); err == nil {
+		t.Fatal("accepted a prefix that isn't a string")
+	}
+}

@@ -3,6 +3,7 @@ package review
 import (
 	"errors"
 	"fmt"
+	"unicode/utf8"
 
 	"github.com/kouui/local-review/internal/anchor"
 	"github.com/kouui/local-review/internal/textutil"
@@ -193,6 +194,19 @@ func (r *Repo) locationV2(data Data, branch string) (Location, error) {
 		c := r.fileContent(branch, t.Rev, path)
 		if c == nil {
 			return Location{}, fmt.Errorf("no such file: %s", path)
+		}
+		// A quote made from an existing one (a chat reference turned into a comment) brings the
+		// context around it: find the occurrence it identifies first, as the file may have moved
+		// since its position was recorded.
+		prefix, err1 := sd.Str("prefix")
+		suffix, err2 := sd.Str("suffix")
+		if err1 != nil || err2 != nil {
+			return Location{}, errors.New("selector.prefix and selector.suffix must be strings")
+		}
+		if exact != "" && (prefix != "" || suffix != "") {
+			if from, _, ok := anchor.FindQuote(c.Text, &anchor.Quote{Exact: exact, Prefix: prefix, Suffix: suffix, Position: position}); ok {
+				position = utf8.RuneCountInString(c.Text[:from])
+			}
 		}
 		q, err := anchor.QuoteAt(c.Text, exact, position)
 		if err != nil {

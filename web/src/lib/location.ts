@@ -65,7 +65,10 @@ export function requestAt(l: Location) {
     const start = l.current_start ?? line;
     return { target, selector: { type: 'lines', line, ...(start < line ? { start_line: start } : {}) } };
   }
-  if (s.type === 'text-quote') return { target, selector: { type: 'text-quote', exact: s.exact, position: s.position } };
+  // The context goes along so the server finds the same occurrence even after the file moved.
+  if (s.type === 'text-quote') {
+    return { target, selector: { type: 'text-quote', exact: s.exact, prefix: s.prefix, suffix: s.suffix, position: s.position } };
+  }
   return { target, selector: { type: 'file' } };
 }
 

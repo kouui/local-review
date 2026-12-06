@@ -103,6 +103,9 @@ describe('locations', () => {
   it('make a comment where a reference is now', () => {
     const r = comment('r', { ...on('A.kt', 'new'), current_line: 9, current_start: 8 });
     expect(requestAt(r)).toEqual({ target: { path: 'A.kt', rev: 'worktree', side: 'new' }, selector: { type: 'lines', line: 9, start_line: 8 } });
+    // A quote keeps the context that tells its occurrence apart, for the server to find it again.
+    const q = comment('q', on('A.kt', null, 'worktree', { type: 'text-quote', exact: 'x', prefix: 'a ', suffix: ' b', position: 4 }));
+    expect(requestAt(q).selector).toEqual({ type: 'text-quote', exact: 'x', prefix: 'a ', suffix: ' b', position: 4 });
   });
 
   it('describe where they are', () => {
