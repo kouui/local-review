@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -183,5 +184,46 @@ func TestRetriesAVersionItCouldNotRead(t *testing.T) {
 	want := "local-review: review " + r.ID + " submitted with 1 comment(s) in " + repo.Root() + ". Run `local-review list`.\n"
 	if out != want {
 		t.Fatalf("got %q\nwant %q", out, want)
+	}
+}
+
+// A review submitted between the watcher loading a chat message and marking the chat as picked
+// up is still reported, without waiting for another write.
+func TestReportsAReviewSubmittedWhileMarkingTheChat(t *testing.T) {
+	repo := setup(t)
+	if _, err := repo.AddComment(review.Data{"file": "Foo.kt", "side": "new", "line": 6, "body": "x"}); err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	var r *review.ReviewRecord
+	afterLoad = func() {
+		once.Do(func() {
+			var err error
+			if r, err = repo.Submit(""); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	t.Cleanup(func() { afterLoad = func() {} })
+	out := &syncBuf{}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, repo, out, false, 100*time.Millisecond) }()
+	time.Sleep(300 * time.Millisecond)
+	if _, err := repo.AddChat(review.Data{"body": "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && !strings.Contains(out.String(), "submitted with") {
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	want := "local-review: reviewer sent 1 chat message(s) in " + repo.Root() + ". Run `local-review chat`.\n" +
+		"local-review: review " + r.ID + " submitted with 1 comment(s) in " + repo.Root() + ". Run `local-review list`.\n"
+	if got := out.String(); got != want {
+		t.Fatalf("got %q\nwant %q", got, want)
 	}
 }

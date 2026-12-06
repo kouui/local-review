@@ -14,6 +14,9 @@ import (
 	"github.com/kouui/local-review/internal/review"
 )
 
+// afterLoad runs after each poll loads a new state version; tests use it to write in between.
+var afterLoad = func() {}
+
 type replyKey struct {
 	id  string
 	idx int
@@ -76,6 +79,7 @@ func Run(ctx context.Context, repo *review.Repo, w io.Writer, once bool, interva
 			continue // unreadable for now: leave last alone so the next poll reads this version again
 		}
 		last = v
+		afterLoad()
 		type event struct{ text, cmd string }
 		var events []event
 		for _, r := range st.Reviews {
@@ -121,7 +125,9 @@ func Run(ctx context.Context, repo *review.Repo, w io.Writer, once bool, interva
 			}); err != nil {
 				return err
 			}
-			last = store.Version()
+			// Leave last at the version read above: something written after that load (a
+			// review submitted while this marked the chat) is only seen by reading again. The
+			// next poll does; events already reported are in the seen sets, so nothing repeats.
 		}
 		for _, e := range events {
 			fmt.Fprintf(w, "local-review: %s in %s. Run `local-review %s`.\n", e.text, repo.Root(), e.cmd)
