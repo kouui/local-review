@@ -149,8 +149,9 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
 
   // CSS paths, made the way the server makes them (anchor.cssPath): the element's #id when that is
   // unique in the page, else its tag, told from same-tag siblings by a class only it has or else
-  // by :nth-of-type.
+  // by :nth-of-type; a tag that isn't a CSS identifier (a:b) is * and its :nth-child.
   const PLAIN = /^-?[A-Za-z_][A-Za-z0-9_-]*$/;
+  const PLAIN_TAG = /^[A-Za-z][A-Za-z0-9_-]*$/;
   function cssPath(el: Element): string {
     const parts: string[] = [];
     for (let n: Element | null = el; n && n !== document.documentElement; n = n.parentElement) {
@@ -160,7 +161,10 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
       }
       let step = n.localName;
       const parent = n.parentElement;
-      if (parent) {
+      if (!PLAIN_TAG.test(step)) {
+        step = '*';
+        if (parent) step += `:nth-child(${[...parent.children].indexOf(n) + 1})`;
+      } else if (parent) {
         const sibs = [...parent.children].filter((c) => c.localName === n!.localName);
         if (sibs.length > 1) {
           const cls = [...n.classList].find((c) => PLAIN.test(c) && !sibs.some((s) => s !== n && s.classList.contains(c)));

@@ -397,6 +397,36 @@ test('repeated text with the same surroundings is told apart by where it is', as
   }
 });
 
+test('elements inside custom and odd tags take comments, which are drawn on them', async ({ page }) => {
+  // A custom element with an underscore is named in the path; a tag that isn't a CSS identifier
+  // (a:b) is * at its place among its parent's elements.
+  const ODD = 'site/odd.html';
+  writeFileSync(join(env.repo, ODD), '<!doctype html>\n<html><body>\n<h1>Odd tags</h1>\n'
+    + '<my_widget-box><p>Hello from the widget.</p></my_widget-box>\n<a:b><p>Hello from a:b.</p></a:b>\n</body></html>\n');
+  try {
+    await open(page);
+    await page.getByRole('button', { name: '快照', exact: true }).click();
+    await page.locator(`aside [data-path="${ODD}"]`).click();
+    const frame = page.frameLocator('[data-testid=preview-frame]');
+    await expect(frame.locator('h1')).toHaveText('Odd tags');
+    await page.getByTestId('pick-element').click();
+    const where = page.getByTestId('preview-cards').getByTestId('form-where');
+    for (const [target, css, text] of [
+      ['p >> nth=0', 'body > my_widget-box > p', 'Hello from the widget.'],
+      ['p >> nth=1', 'body > *:nth-child(3) > p', 'Hello from a:b.'],
+    ]) {
+      await frame.locator(target).click();
+      await expect(where).toHaveText(`元素 ${css} "${text}"`);
+      const id = await addComment(page, `About ${text}`);
+      await expect.poll(() => markOn(frame, id, target)).toBe(true);
+      const { comments } = await api<{ comments: { id: string; selector: { css: string } }[] }>('/api/comments');
+      expect(comments.find((c) => c.id === id)?.selector).toMatchObject({ type: 'html-element', css });
+    }
+  } finally {
+    rmSync(join(env.repo, ODD), { force: true });
+  }
+});
+
 test('the preview origin serves files only, and cannot use the review API', async ({ page }) => {
   const frame = await preview(page);
   for (const p of ['/api/meta', '/api/comments', '/w/tipcalc/api/meta', '/tipcalc/api/comments', '/tipcalc/worktree/js/api/comments']) {

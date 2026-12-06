@@ -67,6 +67,40 @@ func TestElementSelectors(t *testing.T) {
 	}
 }
 
+// A tag a CSS path can name as it is (a custom element with an underscore) is in the path; one
+// that isn't a CSS identifier (a:b) is * at its place among its parent's elements. Either way the
+// path reads back to the element.
+func TestElementOddTagNames(t *testing.T) {
+	const src = `<!doctype html><html><body>
+<my_widget-box><p>Hello</p></my_widget-box>
+<h1>Title</h1>
+<a:b><p>Odd</p></a:b>
+<a:b><p>Odder</p></a:b>
+<x-é><p>Accented</p></x-é>
+</body></html>
+`
+	for _, c := range []struct{ css, text string }{
+		{"body > my_widget-box > p", "Hello"},
+		{"body > *:nth-child(3) > p", "Odd"},
+		{"body > *:nth-child(4) > p", "Odder"},
+		{"body > *:nth-child(5) > p", "Accented"},
+		{"body > *:nth-child(4)", "Odder"},
+	} {
+		e := mustElement(t, src, c.css)
+		if e.CSS != c.css || e.Text != c.text {
+			t.Errorf("%s: got %q %q", c.css, e.CSS, e.Text)
+		}
+	}
+	if e := mustElement(t, src, "body > *:nth-child(3)"); e.Tag != "a:b" {
+		t.Errorf("tag %q", e.Tag)
+	}
+	for _, bad := range []string{"body > *:nth-child(6)", "body > *:nth-child(0)", "body > a:b > p", "body > *.x"} {
+		if _, err := ElementAt(src, bad); err == nil {
+			t.Errorf("%q: found", bad)
+		}
+	}
+}
+
 func TestFindElement(t *testing.T) {
 	lead := mustElement(t, site, "body > main > p.lead")
 	enter := mustElement(t, site, "body > main > p:nth-of-type(2)")

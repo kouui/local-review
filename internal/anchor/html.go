@@ -358,6 +358,11 @@ func attr(n *html.Node, key string) string {
 // path uses the element's position instead. The preview's annotation script follows the same rule.
 var plainName = regexp.MustCompile(`^-?[A-Za-z_][A-Za-z0-9_-]*$`)
 
+// plainTag is a tag name a CSS path uses as it is. Others (a:b, x-é) are not CSS identifiers, and
+// the path has * in their place, with the element's position among its parent's elements. The
+// preview's annotation script follows the same rule.
+var plainTag = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
+
 func elementChildren(n *html.Node, tag string) []*html.Node {
 	var out []*html.Node
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
@@ -371,7 +376,7 @@ func elementChildren(n *html.Node, tag string) []*html.Node {
 // cssPath is the path to an element from the page's <html>, the way the annotation script makes
 // it: each step is the element's #id when that is unique in the page (and the path starts
 // there), otherwise its tag, made unique among same-tag siblings by a class only it has or else
-// by :nth-of-type. Steps are joined by " > ".
+// by :nth-of-type; or, for a tag that isn't plain, * and its :nth-child. Steps are joined by " > ".
 func (p *page) cssPath(e *html.Node) string {
 	var parts []string
 	for n := e; n != nil && n.Type == html.ElementNode && n != p.html; n = n.Parent {
@@ -380,7 +385,16 @@ func (p *page) cssPath(e *html.Node) string {
 			break
 		}
 		step := n.Data
-		if n.Parent != nil {
+		if !plainTag.MatchString(n.Data) {
+			step = "*"
+			if n.Parent != nil {
+				for i, s := range elementChildren(n.Parent, "") {
+					if s == n {
+						step += fmt.Sprintf(":nth-child(%d)", i+1)
+					}
+				}
+			}
+		} else if n.Parent != nil {
 			if sibs := elementChildren(n.Parent, n.Data); len(sibs) > 1 {
 				if cls := uniqueClass(n, sibs); cls != "" {
 					step += "." + cls
@@ -433,14 +447,15 @@ func hasClass(n *html.Node, cls string) bool {
 	return false
 }
 
-// step is one part of a CSS path: #id, or tag[.class...][:nth-of-type(n)].
+// step is one part of a CSS path: #id, tag[.class...][:nth-of-type(n)], or *[:nth-child(n)].
 type step struct {
 	id, tag string
 	classes []string
 	nth     int
+	child   int
 }
 
-var stepRe = regexp.MustCompile(`^(?:#(-?[A-Za-z_][A-Za-z0-9_-]*)|([A-Za-z][A-Za-z0-9-]*)((?:\.-?[A-Za-z_][A-Za-z0-9_-]*)*)(?::nth-of-type\(([1-9][0-9]*)\))?)$`)
+var stepRe = regexp.MustCompile(`^(?:#(-?[A-Za-z_][A-Za-z0-9_-]*)|([A-Za-z][A-Za-z0-9_-]*)((?:\.-?[A-Za-z_][A-Za-z0-9_-]*)*)(?::nth-of-type\(([1-9][0-9]*)\))?|\*(?::nth-child\(([1-9][0-9]*)\))?)$`)
 
 func parseCSS(css string) ([]step, bool) {
 	var out []step
@@ -456,13 +471,27 @@ func parseCSS(css string) ([]step, bool) {
 		if m[4] != "" {
 			s.nth, _ = strconv.Atoi(m[4])
 		}
+		if m[1] == "" && m[2] == "" {
+			s.tag = "*"
+			s.child, _ = strconv.Atoi(m[5])
+		}
 		out = append(out, s)
 	}
 	return out, len(out) > 0
 }
 
 func (s step) matches(n *html.Node) bool {
-	if n.Type != html.ElementNode || !strings.EqualFold(n.Data, s.tag) {
+	if n.Type != html.ElementNode {
+		return false
+	}
+	if s.tag == "*" {
+		if s.child == 0 {
+			return true
+		}
+		sibs := elementChildren(n.Parent, "")
+		return s.child <= len(sibs) && sibs[s.child-1] == n
+	}
+	if !strings.EqualFold(n.Data, s.tag) {
 		return false
 	}
 	for _, c := range s.classes {
