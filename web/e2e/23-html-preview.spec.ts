@@ -1,0 +1,313 @@
+// The HTML preview: a small site (a page with CSS, an image and a script, by relative paths)
+// rendered from the preview server; comments on its elements and text, which follow the page as
+// the agent edits it; the page's own scripts on and off; the same threads in the source view.
+import { execFileSync } from 'node:child_process';
+import { request } from 'node:http';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { expect, test, type FrameLocator, type Page } from '@playwright/test';
+import { shortQuote } from '../src/lib/location';
+import { api, cli, env, open } from './helpers';
+
+const PAGE = 'site/index.html';
+// A 1×1 transparent PNG.
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Tip calculator</title>
+  <link rel="stylesheet" href="css/site.css">
+  <script src="js/app.js"></script>
+</head>
+<body>
+  <header id="top">
+    <img src="img/logo.png" alt="Tip calculator logo" width="32" height="32">
+    <h1>Tip calculator</h1>
+  </header>
+  <main>
+    <p class="lead">Works out tips and splits bills between friends.</p>
+    <section>
+      <h2>How it works</h2>
+      <p>Enter the bill, pick a percentage, and share the total.</p>
+      <p>Rounding is always to the cent.</p>
+    </section>
+    <p id="js-status">Scripts did not run.</p>
+  </main>
+</body>
+</html>
+`;
+const files: Record<string, string | Buffer> = {
+  [PAGE]: html,
+  'site/css/site.css': 'body { font-family: sans-serif; margin: 24px; }\nh1 { color: rgb(0, 100, 0); }\nsection { border: 1px solid #ccc; padding: 4px 12px; }\n',
+  'site/js/app.js': "addEventListener('DOMContentLoaded', () => {\n  document.getElementById('js-status').textContent = 'Scripts ran.';\n});\n",
+  'site/img/logo.png': png,
+};
+const ENTER = 'Enter the bill, pick a percentage, and share the total.';
+
+function writeSite(page = html) {
+  for (const [p, data] of Object.entries({ ...files, [PAGE]: page })) {
+    mkdirSync(dirname(join(env.repo, p)), { recursive: true });
+    writeFileSync(join(env.repo, p), data);
+  }
+}
+
+// The tests build on each other's comments.
+test.describe.configure({ mode: 'serial' });
+const ids: string[] = [];
+let previewOrigin = '';
+
+test.beforeAll(async () => {
+  writeSite();
+  previewOrigin = (await api<{ preview: string }>('/api/meta')).preview;
+});
+
+test.afterAll(async () => {
+  rmSync(join(env.repo, 'site'), { recursive: true, force: true });
+  const { comments } = await api<{ comments: { id: string; status: string }[] }>('/api/comments');
+  for (const c of comments.filter((x) => ids.includes(x.id))) {
+    if (c.status === 'draft') await api(`/api/comments/${c.id}/delete`, {});
+    else if (c.status !== 'resolved') await api(`/api/comments/${c.id}/status`, { status: 'resolved' });
+  }
+});
+
+/** Opens the page in the Snapshot view, rendered; returns the page's frame. */
+async function preview(page: Page): Promise<FrameLocator> {
+  await open(page);
+  await page.getByRole('button', { name: '快照', exact: true }).click();
+  await page.locator(`aside [data-path="${PAGE}"]`).click();
+  await expect(page.getByTestId('preview-frame')).toBeVisible();
+  const frame = page.frameLocator('[data-testid=preview-frame]');
+  await expect(frame.locator('h1')).toHaveText('Tip calculator');
+  return frame;
+}
+
+const card = (page: Page, id: string) => page.getByTestId('preview-cards').locator(`[data-card="${id}"]`);
+const mark = (frame: FrameLocator, id: string) => frame.locator(`local-review-layer [data-mark="${id}"]`).first();
+
+async function addComment(page: Page, body: string): Promise<string> {
+  const form = page.getByTestId('preview-cards').getByTestId('comment-form');
+  await form.locator('textarea').fill(body);
+  await form.getByRole('button', { name: '添加 review 评论' }).click();
+  await expect(form).toHaveCount(0);
+  const id = (await page.getByTestId('preview-cards').locator('[data-card]').filter({ hasText: body }).getAttribute('data-card'))!;
+  ids.push(id);
+  return id;
+}
+
+/** Whether a mark's box sits on the element (the box is drawn over it). */
+async function markOn(frame: FrameLocator, id: string, target: string) {
+  const m = await mark(frame, id).boundingBox();
+  const el = await frame.locator(target).boundingBox();
+  return !!m && !!el && Math.abs(m.x - el.x) < 2 && Math.abs(m.y - el.y) < 2 && Math.abs(m.width - el.width) < 2;
+}
+
+test('the page renders with its CSS, image and script, and takes element comments', async ({ page }) => {
+  const responses: { url: string; status: number }[] = [];
+  const failed: string[] = [];
+  page.on('response', (r) => r.url().startsWith(previewOrigin) && responses.push({ url: r.url(), status: r.status() }));
+  page.on('requestfailed', (r) => failed.push(r.url()));
+  const frame = await preview(page);
+  await expect(frame.locator('#js-status')).toHaveText('Scripts ran.');
+  await expect(frame.locator('h1')).toHaveCSS('color', 'rgb(0, 100, 0)');
+  expect(await frame.locator('img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBe(1);
+  const loaded = responses.map((r) => r.url.slice(r.url.indexOf('/site/') + 1)).sort();
+  expect(loaded).toEqual(['site/css/site.css', 'site/img/logo.png', 'site/index.html', 'site/js/app.js']);
+  expect(responses.filter((r) => r.status !== 200)).toEqual([]);
+  expect(failed).toEqual([]);
+
+  // Pick an element: the one under the mouse is outlined, a click picks it; then its parent and back.
+  await page.getByTestId('pick-element').click();
+  const target = frame.locator('section p').first();
+  await target.hover();
+  await expect(frame.locator('local-review-layer .hover')).toHaveCount(1);
+  await target.click();
+  const where = page.getByTestId('preview-cards').getByTestId('form-where');
+  await expect(where).toHaveText(`元素 body > main > section > p:nth-of-type(1) "${shortQuote(ENTER)}"`);
+  await page.getByTestId('pick-parent').click();
+  await expect(where).toHaveText(`元素 body > main > section "${shortQuote(`How it works ${ENTER}`)}"`);
+  await page.getByTestId('pick-child').click();
+  await expect(where).toHaveText('元素 body > main > section > h2 "How it works"');
+  await target.click();
+  await expect(frame.locator('local-review-layer [data-picked]')).toHaveCount(1);
+  const id = await addComment(page, 'Say what the percentage is');
+  await expect(card(page, id).locator('.num')).toHaveText('1');
+  expect(await markOn(frame, id, 'section p >> nth=0')).toBe(true);
+  await expect(frame.locator(`local-review-layer [data-badge="${id}"]`)).toHaveText('1');
+
+  await page.getByRole('button', { name: /提交 review（\d+）/ }).click();
+  await page.getByTestId('submit-dialog').getByRole('button', { name: '提交 review' }).click();
+  await expect(page.getByText('review 已提交。')).toBeVisible();
+  expect(cli(['list'])).toContain(`## ${id} · open · ${PAGE} body > main > section > p:nth-of-type(1) "${shortQuote(ENTER)}"\n`);
+  expect(cli(['list'])).toContain(`> 18 |       <p>${ENTER}</p>`);
+
+  // A click on its card shows it on the page; a click on its badge shows its card.
+  await frame.locator('h1').evaluate(() => scrollTo(0, 0));
+  await card(page, id).locator('.thead').click();
+  await expect(mark(frame, id)).toHaveClass(/flash/);
+  await frame.locator(`local-review-layer [data-badge="${id}"]`).click();
+  await expect(card(page, id)).toHaveClass(/flash/);
+});
+
+test('selected text takes a comment, and is highlighted on the page', async ({ page }) => {
+  const frame = await preview(page);
+  await page.getByTestId('pick-text').click();
+  // Select "splits bills" in the lead paragraph, as a mouse drag would.
+  await frame.locator('p.lead').evaluate((p) => {
+    const text = p.firstChild as Text;
+    const at = text.data.indexOf('splits bills');
+    const r = document.createRange();
+    r.setStart(text, at);
+    r.setEnd(text, at + 'splits bills'.length);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(r);
+    p.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  await frame.locator('local-review-layer button[data-comment]').click();
+  await expect(page.getByTestId('preview-cards').getByTestId('form-where')).toHaveText('文字 "splits bills"');
+  const id = await addComment(page, 'Between how many?');
+  const box = await mark(frame, id).boundingBox();
+  expect(box && box.width > 20 && box.height > 5).toBe(true);
+  await expect(mark(frame, id)).toHaveClass(/text/);
+  const lead = (await frame.locator('p.lead').boundingBox())!;
+  expect(box!.y >= lead.y - 1 && box!.y + box!.height <= lead.y + lead.height + 1).toBe(true);
+  const { comments } = await api<{ comments: { id: string; selector: { type: string; exact: string } }[] }>('/api/comments');
+  expect(comments.find((c) => c.id === id)?.selector).toMatchObject({ type: 'text-quote', exact: 'splits bills' });
+});
+
+test('an element comment follows its element when a sibling is inserted before it', async ({ page }) => {
+  const frame = await preview(page);
+  const id = ids[0];
+  expect(await markOn(frame, id, 'section p >> nth=0')).toBe(true);
+  writeSite(html.replace('      <p>Enter', '      <p>A new first paragraph.</p>\n      <p>Enter'));
+  try {
+    await page.locator('body').press('r');
+    await expect(frame.locator('section p').first()).toHaveText('A new first paragraph.');
+    await expect.poll(() => markOn(frame, id, 'section p >> nth=1')).toBe(true);
+    expect(cli(['list'])).toContain(`## ${id} · open · ${PAGE} body > main > section > p:nth-of-type(2) "Enter the bill`);
+  } finally {
+    writeSite();
+  }
+});
+
+test("the page's own scripts can be turned off; annotating still works", async ({ page }) => {
+  const frame = await preview(page);
+  await expect(frame.locator('#js-status')).toHaveText('Scripts ran.');
+  await page.getByTestId('page-js').uncheck();
+  try {
+    await expect(page.getByTestId('preview-frame')).toHaveAttribute('src', /\/nojs\/site\/index\.html$/);
+    await expect(frame.locator('#js-status')).toHaveText('Scripts did not run.');
+    await expect(mark(frame, ids[0])).toBeVisible();
+    await page.getByTestId('pick-element').click();
+    await frame.locator('h1').click();
+    await expect(page.getByTestId('preview-cards').getByTestId('form-where')).toHaveText('元素 #top > h1 "Tip calculator"');
+    await page.getByTestId('preview-cards').getByTestId('comment-form').getByRole('button', { name: '取消' }).click();
+    await page.getByTestId('page-js').check();
+    await expect(frame.locator('#js-status')).toHaveText('Scripts ran.');
+  } finally {
+    await page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(':snapJS')).forEach((k) => localStorage.removeItem(k)));
+  }
+});
+
+test('the source view shows the same threads, an element under its lines', async ({ page }) => {
+  await preview(page);
+  const cards = page.getByTestId('preview-cards').locator('[data-card]');
+  await expect(cards).toHaveCount(2);
+  const inPreview = (await cards.evaluateAll((els) => els.map((e) => e.getAttribute('data-card')))).sort();
+  await page.getByTestId('render-toggle').getByRole('button', { name: '源码' }).click();
+  const threads = page.getByTestId('snap-file').getByTestId('thread');
+  await expect(threads).toHaveCount(2);
+  expect((await threads.evaluateAll((els) => els.map((e) => e.getAttribute('data-id')))).sort()).toEqual(inPreview);
+  const line = html.split('\n').findIndex((l) => l.includes(ENTER)) + 1;
+  const under = page.locator(`[data-testid=viewer] tr.ln[data-line="${line}"] + tr.thread-row [data-id="${ids[0]}"]`);
+  await expect(under.locator('.loc')).toHaveText(`body > main > section > p:nth-of-type(1) "${shortQuote(ENTER)}"`);
+  await page.getByTestId('render-toggle').getByRole('button', { name: '渲染' }).click();
+  await expect(cards).toHaveCount(2);
+});
+
+test('an older revision is a read-only preview', async ({ page }) => {
+  // A commit with the site that no branch points to: the repo's refs stay as they are.
+  const index = join(env.repo, '.git', 'lr-e2e-index');
+  const genv = { ...process.env, GIT_INDEX_FILE: index };
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: env.repo, env: genv, encoding: 'utf8' }).trim();
+  git('read-tree', 'HEAD');
+  git('add', 'site');
+  const commit = git('commit-tree', git('write-tree'), '-p', 'HEAD', '-m', 'site');
+  rmSync(index, { force: true });
+  await open(page);
+  await page.getByRole('button', { name: '快照', exact: true }).click();
+  await page.getByTestId('snap-rev').fill(commit);
+  await page.getByTestId('snap-rev').press('Enter');
+  await page.locator(`aside [data-path="${PAGE}"]`).click();
+  await expect(page.getByTestId('preview-frame')).toHaveAttribute('src', new RegExp(`/${commit}/js/site/index\\.html$`));
+  const frame = page.frameLocator('[data-testid=preview-frame]');
+  await expect(frame.locator('h1')).toHaveCSS('color', 'rgb(0, 100, 0)');
+  await expect(page.getByTestId('preview-readonly')).toBeVisible();
+  await expect(page.getByTestId('pick-element')).toHaveCount(0);
+  // The working tree's comments show on the same content.
+  await expect(mark(frame, ids[0])).toBeVisible();
+});
+
+test('the preview origin serves files only, and cannot use the review API', async ({ page }) => {
+  const frame = await preview(page);
+  for (const p of ['/api/meta', '/api/comments', '/w/tipcalc/api/meta', '/tipcalc/api/comments', '/tipcalc/worktree/js/api/comments']) {
+    expect((await fetch(previewOrigin + p)).status, p).toBe(404);
+  }
+  // The main server sends no CORS headers, not even to a preflight.
+  const pre = await fetch(`${env.url}/w/tipcalc/api/comments`, { method: 'OPTIONS', headers: {
+    Origin: previewOrigin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'x-local-review' } });
+  expect([...pre.headers.keys()].filter((k) => k.startsWith('access-control-'))).toEqual([]);
+  const got = await fetch(`${env.url}/w/tipcalc/api/comments`, { headers: { Origin: previewOrigin } });
+  expect([...got.headers.keys()].filter((k) => k.startsWith('access-control-'))).toEqual([]);
+  // From the page: a post with the header fails (no preflight answer), and so does reading.
+  const before = (await api<{ comments: unknown[] }>('/api/comments')).comments.length;
+  const tries = await frame.locator('body').evaluate(async (_, url) => {
+    const out: string[] = [];
+    for (const init of [
+      { method: 'POST', headers: { 'X-Local-Review': '1', 'Content-Type': 'application/json' }, body: '{"body": "from the page"}' },
+      { headers: { 'X-Local-Review': '1' } },
+      {},
+    ] as RequestInit[]) {
+      try {
+        await (await fetch(`${url}/w/tipcalc/api/comments`, init)).json();
+        out.push('ok');
+      } catch {
+        out.push('failed');
+      }
+    }
+    return out;
+  }, env.url);
+  expect(tries).toEqual(['failed', 'failed', 'failed']);
+  expect((await api<{ comments: unknown[] }>('/api/comments')).comments.length).toBe(before);
+});
+
+test('the preview server refuses paths that leave the worktree', async () => {
+  const outside = join(env.repo, '..', 'outside-secret.txt');
+  writeFileSync(outside, 'secret\n');
+  execFileSync('ln', ['-s', outside, join(env.repo, 'site', 'leak.txt')]);
+  try {
+    const { hostname, port } = new URL(previewOrigin);
+    // node's http sends the path as it is: no client-side clean-up of "..".
+    const raw = (path: string) => new Promise<{ status: number; body: string }>((ok, fail) => {
+      const req = request({ host: hostname, port, path, method: 'GET' }, (res) => {
+        let body = '';
+        res.on('data', (d) => (body += d));
+        res.on('end', () => ok({ status: res.statusCode!, body }));
+      });
+      req.on('error', fail);
+      req.end();
+    });
+    expect((await raw('/tipcalc/worktree/js/site/index.html')).status).toBe(200);
+    for (const p of ['/tipcalc/worktree/js/../../../../etc/passwd', '/tipcalc/worktree/js/site/../../outside-secret.txt',
+      '/tipcalc/worktree/js/%2e%2e/outside-secret.txt', '/tipcalc/worktree/js/..%2foutside-secret.txt',
+      '/tipcalc/worktree/js/site/leak.txt', '/tipcalc/worktree/js/.git/config', `/tipcalc/${env.main}/js/../../etc/passwd`]) {
+      const r = await raw(p);
+      expect(r.status, p).toBe(404);
+      expect(r.body).not.toContain('secret');
+    }
+    expect(readFileSync(outside, 'utf8')).toBe('secret\n');
+  } finally {
+    rmSync(join(env.repo, 'site', 'leak.txt'), { force: true });
+    rmSync(outside, { force: true });
+  }
+});

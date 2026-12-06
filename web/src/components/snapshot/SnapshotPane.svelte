@@ -1,19 +1,22 @@
 <script lang="ts">
   // Snapshot mode: one file of the working tree or of a revision, with its review threads. Lines
   // and ranges of a text file take comments like the diff; any file (binary too) takes a comment
-  // on the whole file. Threads come from /api/anchors, placed in the very content shown.
+  // on the whole file. An HTML file is shown rendered (PreviewPane), where elements and text take
+  // comments, or as source, where an element's comment sits under the lines of its element.
+  // Threads come from /api/anchors, placed in the very content shown.
   import { untrack } from 'svelte';
   import { t } from '../../lib/i18n/index.svelte';
-  import { revTag } from '../../lib/location';
+  import { isHTML, revTag } from '../../lib/location';
   import { splitText } from '../../lib/text';
   import { useApp } from '../../lib/state/app.svelte';
-  import type { Comment } from '../../lib/types';
+  import type { AnchorAt, Comment } from '../../lib/types';
   import FileViewer from './FileViewer.svelte';
+  import PreviewPane from './PreviewPane.svelte';
   import PathText from '../common/PathText.svelte';
   import Thread from '../comments/Thread.svelte';
   import CommentForm from '../comments/CommentForm.svelte';
 
-  const { snap, review, ui } = useApp();
+  const { meta, snap, review, ui } = useApp();
   const commit = $derived(snap.tree?.commit ?? null);
   const content = $derived(snap.content && snap.content.path === snap.selected ? snap.content : null);
   const lineCount = $derived(content?.text ? splitText(content.text).length : 0);
@@ -24,26 +27,36 @@
     untrack(() => void snap.loadAnchors());
   });
 
+  // An HTML file with text to render.
+  const page = $derived(!!content && isHTML(content.path) && content.text !== null && !!meta.preview);
+  const rendered = $derived(page && snap.render);
+
   const placed = $derived.by(() => {
     const lines = new Map<number, Comment[]>();
     const outside: Comment[] = [];
+    /** Every thread, in the order of the file, with where it is on the rendered page. */
+    const all: { c: Comment; at: AnchorAt }[] = [];
     const a = snap.anchors;
     // Only anchors worked out against the very content on screen: after a refresh (or an edit
     // during the anchors' re-read) the old ones would put threads under other lines.
-    if (!a || !content || a.path !== content.path || a.hash !== content.hash) return { lines, outside };
+    if (!a || !content || a.path !== content.path || a.hash !== content.hash) return { lines, outside, all };
     const byId = new Map(review.comments.map((c) => [c.id, c]));
     for (const x of a.comments) {
       const c = byId.get(x.id);
       if (!c) continue;
       const here: Comment = { ...c, current_line: x.current_line ?? null, current_start: x.current_start ?? null, outdated: !!x.outdated };
+      all.push({ c: here, at: x });
       const n = x.current_line ?? 0;
-      if (c.selector?.type === 'lines' && !x.outdated && n >= 1 && n <= lineCount) {
+      const type = c.selector?.type;
+      if ((type === 'lines' || type === 'html-element') && !x.outdated && n >= 1 && n <= lineCount) {
         const list = lines.get(n);
         if (list) list.push(here);
         else lines.set(n, [here]);
       } else outside.push(here);
     }
-    return { lines, outside };
+    const order = (x: Comment) => (x.outdated ? Infinity : (x.current_start ?? x.current_line ?? 0));
+    all.sort((x, y) => order(x.c) - order(y.c));
+    return { lines, outside, all };
   });
   const forms = $derived(snap.selected ? ui.formsFor(snap.selected, snap.viewKey) : []);
   const fileForms = $derived(forms.filter((f) => f.slot === 'file'));
@@ -96,10 +109,16 @@
       <span class="path" data-content><PathText path={snap.selected} /></span>
       {#if content}<span class="hint">{size(content.size)}</span>{/if}
       {#if snap.rev && snap.commentRev}<span class="hint" data-content>{revTag(snap.commentRev)}</span>{/if}
+      {#if page}
+        <span class="seg" data-testid="render-toggle">
+          <button class:on={snap.render} onclick={() => snap.setRender(true)} title={t('snapshot.renderTitle')}>{t('snapshot.render')}</button>
+          <button class:on={!snap.render} onclick={() => snap.setRender(false)} title={t('snapshot.sourceTitle')}>{t('snapshot.source')}</button>
+        </span>
+      {/if}
       <button class="link" onclick={commentOnFile} disabled={!content || !snap.commentRev} title={t('snapshot.commentTitle')}
               data-act="file-comment">{t('snapshot.comment')}</button>
     </div>
-    {#if content && (placed.outside.length || fileForms.length)}
+    {#if content && !rendered && (placed.outside.length || fileForms.length)}
       <div class="outside" data-testid="file-threads">
         {#each placed.outside as c (c.id)}<Thread {c} showLoc />{/each}
         {#each fileForms as form (form)}<CommentForm fileKey={snap.selected} {form} />{/each}
@@ -115,9 +134,11 @@
       <div class="note" data-testid="snap-notice">{t('snapshot.binary')}</div>
     {:else if content.text === ''}
       <div class="note" data-testid="snap-notice">{t('snapshot.emptyFile')}</div>
+    {:else if rendered}
+      <PreviewPane {content} items={placed.all} forms={forms.filter((f) => f.slot === 'file' || f.slot === 'preview')} />
     {:else}
       <FileViewer path={content.path} text={content.text ?? ''} threads={placed.lines}
-                  forms={forms.filter((f) => f.slot !== 'file')} onpick={commentOnLines} />
+                  forms={forms.filter((f) => f.slot !== 'file' && f.slot !== 'preview')} onpick={commentOnLines} />
     {/if}
   </section>
 {/if}

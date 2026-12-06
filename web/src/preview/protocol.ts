@@ -1,0 +1,45 @@
+// The messages between the review UI and the annotation script in a previewed page (see
+// annotate.ts). They go through postMessage, each side posting only to the other's origin and
+// taking messages only from it; every message carries lr: 1.
+
+/** A part of the page's text: the text and a little of what is around it. */
+export interface PageText {
+  exact: string;
+  prefix: string;
+  suffix: string;
+}
+
+/** A comment on the page: its element (a CSS path) or its text, numbered like its card. */
+export interface Mark {
+  id: string;
+  n: number;
+  draft: boolean;
+  css?: string;
+  text?: PageText;
+}
+
+export type PickMode = 'browse' | 'element' | 'text';
+
+/** UI → page. */
+export type ToPage =
+  /** The whole state, sent whenever it changes and each time the page loads. */
+  | { lr: 1; type: 'state'; mode: PickMode; marks: Mark[]; label: string }
+  /** Scroll to a comment's mark and make it flash. */
+  | { lr: 1; type: 'focus'; id: string }
+  /** Pick the parent or the first child of the picked element instead. */
+  | { lr: 1; type: 'step'; dir: 'parent' | 'child' }
+  /** The comment form was closed: forget the pick. */
+  | { lr: 1; type: 'unpick' };
+
+/** An element picked on the page, or a piece of its text. */
+export type Pick =
+  | { kind: 'element'; css: string; tag: string; text: string }
+  | ({ kind: 'text' } & PageText);
+
+/** Page → UI. */
+export type FromPage =
+  /** The page took a state: which page it is (it may have been navigated), and marks not found. */
+  | { lr: 1; type: 'page'; path: string; missing: string[] }
+  | { lr: 1; type: 'pick'; pick: Pick }
+  /** A mark's badge was clicked. */
+  | { lr: 1; type: 'open'; id: string };

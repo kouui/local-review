@@ -1,6 +1,6 @@
 import { tick } from 'svelte';
 import { t } from '../i18n/index.svelte';
-import { locText } from '../location';
+import { isHTML, locText } from '../location';
 import { sideFor } from '../placement';
 import type { Ref } from '../types';
 import type { App } from './app.svelte';
@@ -56,6 +56,11 @@ async function jumpInSnapshot(app: App, r: Ref) {
     return;
   }
   if (!r.current_line) return;
+  // Lines are in the source: a rendered page shows its source to light them up.
+  if (snap.render && isHTML(t0.path)) {
+    snap.setRender(false);
+    await tick();
+  }
   ui.revealLine = { file: t0.path, line: r.current_line };
   const row = await rendered(document, `[data-testid=viewer] tr.ln[data-line="${r.current_line}"]`);
   ui.revealLine = null;

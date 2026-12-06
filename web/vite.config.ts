@@ -12,10 +12,12 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: true,
     target: 'es2022',
-    // Stable names: dist/ is committed, and the server sends no-store anyway.
+    // Stable names: dist/ is committed, and the server sends no-store anyway. The annotation script
+    // of the HTML preview is built on its own; the preview server puts it into each page.
     rollupOptions: {
+      input: { index: 'index.html', annotate: 'src/preview/annotate.ts' },
       output: {
-        entryFileNames: 'assets/app.js',
+        entryFileNames: (chunk) => (chunk.name === 'annotate' ? 'assets/annotate.js' : 'assets/app.js'),
         chunkFileNames: 'assets/[name].js',
         assetFileNames: 'assets/[name][extname]',
       },
