@@ -11,6 +11,9 @@ export async function jumpToRef(app: App, r: Ref) {
     ui.setDisplay('diff');
     await tick();
   }
+  // Showing the diff (for the first time, say, on a page opened in Snapshot) starts loading it:
+  // look for the reference only in the view that load produces.
+  await diff.settled();
   const f = diff.view?.files.find((x) => (r.side === 'old' ? x.old_path : x.new_path) === r.file);
   if (!f || r.outdated || (r.branch && r.branch !== (diff.reviewBranch ?? meta.branch))) {
     ui.showBanner(r.outdated ? 'banner.refChanged' : 'banner.refNotInView', where);

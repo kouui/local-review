@@ -173,7 +173,24 @@ export class DiffStore {
     return this.commits.length > 0;
   }
 
-  async load(): Promise<void> {
+  private current: Promise<void> | null = null;
+
+  /** Loads the view for the current settings; a newer load supersedes an older one. */
+  load(): Promise<void> {
+    const p = this.run();
+    this.current = p;
+    return p;
+  }
+
+  /** Resolves once the latest load (and any that superseded it while waiting) has finished. */
+  async settled(): Promise<void> {
+    for (let p = this.current; p; p = this.current) {
+      await p;
+      if (p === this.current) return;
+    }
+  }
+
+  private async run(): Promise<void> {
     const seq = ++this.seq;
     this.loading = true;
     this.notice = null;
