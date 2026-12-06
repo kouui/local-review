@@ -1,5 +1,7 @@
 # local-review
 
+English | [中文](README_cn.md)
+
 **Review your AI coding agent's changes like a GitHub pull request: in your browser, on your machine, with nothing pushed.**
 
 [![CI](https://github.com/kouui/local-review/actions/workflows/ci.yml/badge.svg)](https://github.com/kouui/local-review/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/kouui/local-review)](https://github.com/kouui/local-review/releases) [![Go](https://img.shields.io/github/go-mod/go-version/kouui/local-review)](go.mod) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)

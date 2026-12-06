@@ -26,10 +26,10 @@ while IFS= read -r f; do
 done < <(git ls-files -- docs/)
 
 # The README stays short: at most half the length of the README it replaced (211 lines,
-# 22197 bytes).
+# 22197 bytes), plus two lines for the language switcher under the title.
 lines=$(wc -l < README.md) bytes=$(wc -c < README.md)
-if [ "$lines" -gt 105 ] || [ "$bytes" -gt 11098 ]; then
-  echo "check-repo: README.md has $lines lines, $bytes bytes; keep it to 105 lines and 11098 bytes" >&2; fail=1
+if [ "$lines" -gt 107 ] || [ "$bytes" -gt 11098 ]; then
+  echo "check-repo: README.md has $lines lines, $bytes bytes; keep it to 107 lines and 11098 bytes" >&2; fail=1
 fi
 
 # Each process scripts/smoke.sh starts in the background is recorded in pids on the next line,
