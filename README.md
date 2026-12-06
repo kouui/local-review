@@ -11,7 +11,7 @@ Local, GitHub-style review for agent-written changes. You review in a browser an
 local-review is a single Go binary with the UI built in; it needs only `git` at run time. Build it with Go 1.24 or later:
 
 ```sh
-git clone git@github.com:wmbest2/local-review.git ~/tools/local-review
+git clone git@github.com:kouui/local-review.git ~/tools/local-review
 cd ~/tools/local-review && go build -o ~/.local/bin/local-review ./cmd/local-review   # anywhere on PATH
 ```
 

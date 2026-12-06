@@ -1464,7 +1464,7 @@ async function doSubmit() {
     await api('/api/submit', {});
     $('#submit-dlg').close();
     await loadComments();
-    showBanner('Review submitted. Ask your agent to run /address-review.');
+    showBanner('Review submitted. The agent can read it with local-review list.');
   } catch (e) {
     $('#submit-err').textContent = e.message;
   }
