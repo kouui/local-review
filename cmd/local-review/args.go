@@ -84,6 +84,7 @@ var commands = []command{
 		{long: "--once", kind: flagOpt, help: "exit after the first event"},
 		{long: "--interval", kind: floatOpt, metavar: "INTERVAL", help: "poll interval in seconds"},
 	}},
+	{name: "version", help: "print the version of local-review"},
 }
 
 // args is a parsed command line.

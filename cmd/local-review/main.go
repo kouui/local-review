@@ -107,8 +107,12 @@ func port(a *args) int {
 }
 
 func (c *cli) dispatch(a *args) error {
-	if a.cmd == "worktrees" {
+	switch a.cmd {
+	case "worktrees":
 		return c.worktrees(a)
+	case "version":
+		fmt.Fprintf(c.stdout, "local-review %s\n", versionString())
+		return nil
 	}
 	repo, err := review.Open(a.path)
 	if err != nil {

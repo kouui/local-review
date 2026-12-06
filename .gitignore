@@ -1,5 +1,4 @@
-__pycache__/
-*.pyc
 .DS_Store
 /local-review
 /local-review.exe
+/dist/

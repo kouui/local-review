@@ -7,8 +7,8 @@ import (
 	"syscall"
 )
 
-// lockFile takes a flock on path (shared for readers, exclusive for writers), the same lock the
-// Python version takes, so both can work on one state file.
+// lockFile takes a flock on path (shared for readers, exclusive for writers), so that several
+// local-review processes (the server, list, reply, watch) can share one state file.
 func lockFile(path string, exclusive bool) (func(), error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o666)
 	if err != nil {
