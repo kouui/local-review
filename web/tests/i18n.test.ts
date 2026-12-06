@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { dicts, format, fromBrowser, LANGS } from '../src/lib/i18n/index.svelte';
 
 const placeholders = (v: string | [string, string]) =>
@@ -60,5 +60,49 @@ describe('fromBrowser', () => {
     expect(fromBrowser(['de', 'ZH_cn'])).toBe('zh');
     expect(fromBrowser(['en-GB', 'ja'])).toBe('en');
     expect(fromBrowser(['jav'])).toBe('en'); // Javanese, not Japanese
+  });
+});
+
+describe('i18n language changes', () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+
+  // A fresh i18n module for browser languages that the test can change, with localStorage
+  // blocked: reading it throws, as when the browser blocks site data.
+  async function load(languages: string[]) {
+    vi.stubGlobal('window', new EventTarget());
+    vi.stubGlobal('navigator', { get languages() { return languages; }, language: languages[0] });
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('blocked', 'SecurityError');
+      },
+    });
+    vi.resetModules();
+    return (await import('../src/lib/i18n/index.svelte')).i18n;
+  }
+
+  afterEach(() => {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it('follow the browser until the user picks', async () => {
+    const languages = ['ja-JP'];
+    const i18n = await load(languages);
+    expect(i18n.lang).toBe('ja');
+    languages.splice(0, 1, 'zh-CN');
+    window.dispatchEvent(new Event('languagechange'));
+    expect(i18n.lang).toBe('zh');
+  });
+
+  it('keep the pick when localStorage is blocked', async () => {
+    const languages = ['ja-JP'];
+    const i18n = await load(languages);
+    i18n.set('en');
+    languages.splice(0, 1, 'zh-CN');
+    window.dispatchEvent(new Event('languagechange'));
+    expect(i18n.lang).toBe('en');
   });
 });

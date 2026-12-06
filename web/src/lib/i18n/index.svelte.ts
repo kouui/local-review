@@ -56,12 +56,15 @@ export function chosen(): Lang | null {
 
 class I18n {
   lang = $state<Lang>(chosen() ?? fromBrowser(browserLanguages()));
+  // The pick made in this page, kept here too: when localStorage is blocked it is not stored,
+  // and chosen() alone would not know about it.
+  private picked: Lang | null = null;
 
   constructor() {
     // Without a pick, follow the browser when its languages change.
     if (typeof window !== 'undefined') {
       window.addEventListener('languagechange', () => {
-        if (!chosen()) this.lang = fromBrowser(browserLanguages());
+        if (!this.picked && !chosen()) this.lang = fromBrowser(browserLanguages());
       });
     }
   }
@@ -69,6 +72,7 @@ class I18n {
   /** The user's pick: shown now and remembered over the browser's languages. */
   set(lang: Lang) {
     this.lang = lang;
+    this.picked = lang;
     setGlobal(LANG_KEY, lang);
   }
 
