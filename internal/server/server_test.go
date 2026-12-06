@@ -239,8 +239,8 @@ func TestNoCORS(t *testing.T) {
 	if code, _, _ := e.do("OPTIONS", "/api/comments", "", origin); code < 400 {
 		t.Fatalf("preflight answered: %d", code)
 	}
-	e.srv.Preview = "http://127.0.0.1:7401"
-	if _, meta := e.get("/api/meta"); meta["preview"] != "http://127.0.0.1:7401" {
+	e.srv.Preview, e.srv.PreviewNoJS = "http://127.0.0.1:7401", "http://127.0.0.1:7402"
+	if _, meta := e.get("/api/meta"); meta["preview"] != "http://127.0.0.1:7401" || meta["preview_nojs"] != "http://127.0.0.1:7402" {
 		t.Fatalf("meta: %v", meta)
 	}
 }

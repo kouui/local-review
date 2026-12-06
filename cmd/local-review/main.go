@@ -284,13 +284,22 @@ func (c *cli) serve(repo *review.Repo, a *args) error {
 	if !noOpen {
 		c.openBrowser(url)
 	}
-	// The HTML preview has an origin of its own: another port.
-	pln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return fmt.Errorf("cannot listen for the HTML preview: %v", err)
+	// The HTML preview has origins of its own, other ports: one for pages with their scripts, one
+	// for pages without (see package preview).
+	var plns []net.Listener
+	for range 2 {
+		pln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			for _, l := range plns {
+				l.Close()
+			}
+			return fmt.Errorf("cannot listen for the HTML preview: %v", err)
+		}
+		plns = append(plns, pln)
 	}
+	origin := func(l net.Listener) string { return fmt.Sprintf("http://127.0.0.1:%d", l.Addr().(*net.TCPAddr).Port) }
 	ui := server.New(h, localreview.Assets)
-	ui.Preview = fmt.Sprintf("http://127.0.0.1:%d", pln.Addr().(*net.TCPAddr).Port)
+	ui.Preview, ui.PreviewNoJS = origin(plns[0]), origin(plns[1])
 	script, _ := fs.ReadFile(localreview.Assets, "assets/annotate.js")
 	origins := []string{fmt.Sprintf("http://127.0.0.1:%d", addr.Port), fmt.Sprintf("http://localhost:%d", addr.Port)}
 	if dev := os.Getenv("LOCAL_REVIEW_UI_ORIGIN"); dev != "" {
@@ -298,14 +307,16 @@ func (c *cli) serve(repo *review.Repo, a *args) error {
 	}
 	servers := []*http.Server{
 		{Handler: ui, ReadHeaderTimeout: 10 * time.Second},
-		{Handler: &preview.Server{Hub: h, Script: script, Origins: origins}, ReadHeaderTimeout: 10 * time.Second},
+		{Handler: &preview.Server{Hub: h, Mode: "js", Script: script, Origins: origins}, ReadHeaderTimeout: 10 * time.Second},
+		{Handler: &preview.Server{Hub: h, Mode: "nojs", Script: script, Origins: origins}, ReadHeaderTimeout: 10 * time.Second},
 	}
 	if c.ready != nil {
 		c.ready(addr.String())
 	}
-	done := make(chan error, 2)
-	go func() { done <- servers[0].Serve(ln) }()
-	go func() { done <- servers[1].Serve(pln) }()
+	done := make(chan error, len(servers))
+	for i, l := range append([]net.Listener{ln}, plns...) {
+		go func() { done <- servers[i].Serve(l) }()
+	}
 	select {
 	case err := <-done:
 		for _, srv := range servers {

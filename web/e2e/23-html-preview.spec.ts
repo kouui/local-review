@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, test, type FrameLocator, type Page } from '@playwright/test';
 import { shortQuote } from '../src/lib/location';
-import { api, cli, env, open } from './helpers';
+import { api, cli, env, open, settled } from './helpers';
 
 const PAGE = 'site/index.html';
 // A 1×1 transparent PNG.
@@ -221,6 +221,43 @@ test("the page's own scripts can be turned off; annotating still works", async (
     await page.getByTestId('page-js').check();
     await expect(frame.locator('#js-status')).toHaveText('Scripts ran.');
   } finally {
+    await page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(':snapJS')).forEach((k) => localStorage.removeItem(k)));
+  }
+});
+
+test("a page without its scripts can't get one with them to reach into it", async ({ page }) => {
+  // A page that frames a page with a script that writes into its parent: by a relative path to
+  // the js mode, and by the js origin itself.
+  const FRAMES = 'site/frames.html';
+  const child = '<!doctype html><script>try { parent.document.body.dataset.reached = location.href; } catch {}</script>\n';
+  const frames = (jsOrigin: string) => `<!doctype html>\n<html><body><h1>Frames</h1>\n<iframe src="../../js/site/child.html"></iframe>\n`
+    + `<iframe src="${jsOrigin}/tipcalc/worktree/js/site/child.html"></iframe>\n</body></html>\n`;
+  writeFileSync(join(env.repo, 'site/child.html'), child);
+  writeFileSync(join(env.repo, FRAMES), frames(previewOrigin));
+  const show = async () => {
+    await open(page);
+    await page.getByRole('button', { name: '快照', exact: true }).click();
+    await settled(page);
+    await page.locator(`aside [data-path="${FRAMES}"]`).click();
+    await expect(page.frameLocator('[data-testid=preview-frame]').locator('h1')).toHaveText('Frames');
+  };
+  const top = page.frameLocator('[data-testid=preview-frame]').locator('body');
+  try {
+    // With scripts, a page of the same origin does reach in: the test can see it.
+    await show();
+    await expect(top).toHaveAttribute('data-reached', /\/js\/site\/child\.html$/);
+    // Without them, neither frame does.
+    await page.getByTestId('page-js').uncheck();
+    await expect(page.getByTestId('preview-frame')).toHaveAttribute('src', /\/nojs\/site\/frames\.html$/);
+    await expect(page.frameLocator('[data-testid=preview-frame]').locator('h1')).toHaveText('Frames');
+    const kids = () => page.frames().filter((f) => f.parentFrame()?.url().includes('/nojs/site/frames.html'));
+    await expect.poll(() => kids().length).toBe(2);
+    for (const f of kids()) await f.waitForLoadState();
+    await page.waitForTimeout(300);
+    await expect(top).not.toHaveAttribute('data-reached');
+  } finally {
+    rmSync(join(env.repo, FRAMES), { force: true });
+    rmSync(join(env.repo, 'site/child.html'), { force: true });
     await page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(':snapJS')).forEach((k) => localStorage.removeItem(k)));
   }
 });

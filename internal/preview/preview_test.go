@@ -20,10 +20,11 @@ import (
 const ui = "http://127.0.0.1:7400"
 
 type env struct {
-	t    *testing.T
-	url  string
-	fx   *testutil.Repo
-	head string
+	t *testing.T
+	// The servers of pages with their scripts and without.
+	url, nojs string
+	fx        *testutil.Repo
+	head      string
 }
 
 func start(t *testing.T) *env {
@@ -45,15 +46,27 @@ func start(t *testing.T) *env {
 	}
 	h := hub.New()
 	h.Add(&hub.App{Repo: repo, Base: "main", Mode: "branch"})
-	srv := httptest.NewServer(&Server{Hub: h, Script: []byte("/*annotate*/"), Origins: []string{ui}})
+	srv := httptest.NewServer(&Server{Hub: h, Mode: "js", Script: []byte("/*annotate*/"), Origins: []string{ui}})
 	t.Cleanup(srv.Close)
-	return &env{t: t, url: srv.URL, fx: fx, head: fx.Git("rev-parse", "HEAD")}
+	nojs := httptest.NewServer(&Server{Hub: h, Mode: "nojs", Script: []byte("/*annotate*/"), Origins: []string{ui}})
+	t.Cleanup(nojs.Close)
+	return &env{t: t, url: srv.URL, nojs: nojs.URL, fx: fx, head: fx.Git("rev-parse", "HEAD")}
 }
 
-// get requests a raw path (sent as it is, not cleaned by the client).
+// get requests a raw path (sent as it is, not cleaned by the client), from the server of its
+// mode.
 func (e *env) get(raw string) (int, string, http.Header) {
 	e.t.Helper()
-	conn, err := net.Dial("tcp", strings.TrimPrefix(e.url, "http://"))
+	base := e.url
+	if strings.Contains(raw, "/nojs/") {
+		base = e.nojs
+	}
+	return e.getFrom(base, raw)
+}
+
+func (e *env) getFrom(base, raw string) (int, string, http.Header) {
+	e.t.Helper()
+	conn, err := net.Dial("tcp", strings.TrimPrefix(base, "http://"))
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -125,6 +138,27 @@ func TestServesTheFilesOfAWorktreeOrACommit(t *testing.T) {
 		}
 		if _, _, h := e.get("/" + id + "/worktree/js/" + p); h.Get("Content-Security-Policy") != "frame-ancestors 'self' "+ui {
 			t.Errorf("js %s: CSP %s", p, h.Get("Content-Security-Policy"))
+		}
+	}
+}
+
+// Pages with their scripts and pages without are on different origins: each server serves its
+// own mode only, so a page without scripts can't load one with them on its own origin.
+func TestEachModeHasAnOriginOfItsOwn(t *testing.T) {
+	e := start(t)
+	id := filepath.Base(e.fx.Dir)
+	for _, p := range []string{"site/index.html", "site/app.js", "site/img/dot.svg"} {
+		if code, _, _ := e.getFrom(e.url, "/"+id+"/worktree/js/"+p); code != 200 {
+			t.Errorf("js %s on the js origin: %d", p, code)
+		}
+		if code, _, _ := e.getFrom(e.nojs, "/"+id+"/worktree/nojs/"+p); code != 200 {
+			t.Errorf("nojs %s on the nojs origin: %d", p, code)
+		}
+		if code, body, _ := e.getFrom(e.nojs, "/"+id+"/worktree/js/"+p); code != 404 {
+			t.Errorf("js %s on the nojs origin: %d %q", p, code, body)
+		}
+		if code, body, _ := e.getFrom(e.url, "/"+id+"/worktree/nojs/"+p); code != 404 {
+			t.Errorf("nojs %s on the js origin: %d %q", p, code, body)
 		}
 	}
 }

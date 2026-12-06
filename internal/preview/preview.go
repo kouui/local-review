@@ -6,7 +6,17 @@
 //
 // URLs are /<worktree id>/<rev>/<js|nojs>/<path>: rev is "worktree" or a full commit sha, and
 // nojs forbids the page's own scripts with a CSP that lets only the annotation script run, and
-// forbids any script in the other files it serves. Paths
+// forbids any script in the other files it serves.
+//
+// Pages with their scripts and pages without them are on different origins: each mode has a
+// Server and a listener of its own, which serves only its mode. A page without scripts could
+// otherwise load one with them (in a frame, or a popup that keeps an opener) on its own origin,
+// where that page's scripts could reach into it. Across origins they can't: the other mode's
+// paths are not served on this origin at all (relative URLs, redirects and all), a frame from
+// the other origin is refused by frame-ancestors (every ancestor must be the UI or the same
+// origin), and anything else from it is cross-origin. Frames with no URL of their own
+// (about:blank, srcdoc) take the page's origin and CSP, so no script; data: frames are opaque
+// origins, and not allowed by the page's CSP besides. Paths
 // in a page that are relative to it stay under the same worktree, revision and mode.
 package preview
 
@@ -32,6 +42,8 @@ import (
 // Server serves the hub's worktrees for the preview.
 type Server struct {
 	Hub *hub.Hub
+	// Mode is the one mode served: "js" or "nojs".
+	Mode string
 	// Script is the annotation script (web/dist/assets/annotate.js), put into every HTML page.
 	Script []byte
 	// Origins are the UI's: the only pages that may frame a preview and talk to its script.
@@ -72,7 +84,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	id, rev, mode, rel := parts[0], parts[1], parts[2], parts[3]
 	app := s.Hub.Get(id)
-	if app == nil || (mode != "js" && mode != "nojs") || (rev != review.Worktree && !fullSHA.MatchString(rev)) {
+	if app == nil || mode != s.Mode || (mode != "js" && mode != "nojs") || (rev != review.Worktree && !fullSHA.MatchString(rev)) {
 		notFound(w)
 		return
 	}

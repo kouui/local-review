@@ -20,8 +20,9 @@ export interface Meta {
   mode: string;
   has_review: boolean;
   stack: Phase[] | null;
-  /** The origin of the HTML preview's server ("" without one). */
+  /** The origins of the HTML preview's servers, for pages with their scripts and without ("" without them). */
   preview: string;
+  preview_nojs: string;
 }
 
 export interface Worktree {

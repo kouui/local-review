@@ -32,7 +32,9 @@
   const readOnly = $derived(!!snap.rev);
   const worktree = basePath(location.pathname).replace(/^\/w\//, '');
   /** Where the file's directory is served: relative paths in the page stay under it. */
-  const root = $derived(snap.previewRev ? `${meta.preview}/${worktree}/${snap.previewRev}/${snap.pageJS ? 'js' : 'nojs'}/` : '');
+  /** Pages with their scripts and without are served on different origins (see internal/preview). */
+  const origin = $derived(snap.pageJS ? meta.preview : meta.preview_nojs);
+  const root = $derived(snap.previewRev && origin ? `${origin}/${worktree}/${snap.previewRev}/${snap.pageJS ? 'js' : 'nojs'}/` : '');
   const src = $derived(root && root + path.split('/').map(encodeURIComponent).join('/'));
 
   const marks = $derived(items.flatMap(({ c, at }, k): Mark[] => {
@@ -44,7 +46,7 @@
   const pickForm = $derived(forms.find((f) => f.slot === 'preview'));
 
   function send(msg: Body<ToPage>) {
-    frame?.contentWindow?.postMessage({ lr: 1, ...msg }, meta.preview);
+    frame?.contentWindow?.postMessage({ lr: 1, ...msg }, origin);
   }
   function sendState() {
     send({ type: 'state', mode: readOnly ? 'browse' : mode, marks: $state.snapshot(marks), label: t('preview.comment') });
@@ -68,7 +70,7 @@
   }
 
   function onMessage(e: MessageEvent) {
-    if (!frame || e.source !== frame.contentWindow || e.origin !== meta.preview) return;
+    if (!frame || e.source !== frame.contentWindow || e.origin !== origin) return;
     const m = e.data as FromPage;
     if (!m || m.lr !== 1) return;
     if (m.type === 'page') onPage(m.path, m.missing);
