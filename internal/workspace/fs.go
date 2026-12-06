@@ -331,7 +331,9 @@ func (w *gitWorkspace) Rename(from, to string) error {
 }
 
 // Copy copies an entry to to, which must not exist; a directory is copied with everything in
-// it but .git entries. Symlinks are copied as links, and only ones that lead inside the root.
+// it but .git entries. Symlinks are copied as links, and only ones that lead inside the root
+// (and outside .git) both where they are and where they are copied to: a relative target means
+// something else from another folder.
 func (w *gitWorkspace) Copy(from, to string) error {
 	src, dst, err := w.pair(from, to)
 	if err != nil {
@@ -339,10 +341,42 @@ func (w *gitWorkspace) Copy(from, to string) error {
 	}
 	defer src.dir.Close()
 	defer dst.dir.Close()
-	return copyEntry(src.dir, src.name, src.abs(), dst.dir, dst.name, dst.abs(), src.rootReal)
+	var links []string
+	err = copyEntry(src.dir, src.name, src.abs(), dst.dir, dst.name, dst.abs(), src.rootReal, &links)
+	// Even a copy that failed part way may have made links, so they are checked either way.
+	if bad := checkCopiedLinks(src.rootReal, links); err == nil {
+		err = bad
+	}
+	return err
 }
 
-func copyEntry(sdir *os.Root, sname, sabs string, ddir *os.Root, dname, dabs, rootReal string) error {
+// checkCopiedLinks resolves the links a copy made, once all of it is there (a link may lead
+// through another), and removes each that leads out of the root, into .git, or nowhere.
+func checkCopiedLinks(rootReal string, links []string) error {
+	var first error
+	for _, l := range links {
+		real, err := filepath.EvalSymlinks(l)
+		if err == nil {
+			_, err = inside(rootReal, real)
+		} else {
+			err = fmt.Errorf("%w: a link that leads nowhere", ErrInvalidPath)
+		}
+		if err == nil {
+			continue
+		}
+		if first == nil {
+			rel, _ := filepath.Rel(rootReal, l)
+			target, _ := os.Readlink(l)
+			first = fmt.Errorf("%w: the copied link %s -> %s", err, filepath.ToSlash(rel), target)
+		}
+		if rerr := os.Remove(l); rerr != nil {
+			first = errors.Join(first, rerr)
+		}
+	}
+	return first
+}
+
+func copyEntry(sdir *os.Root, sname, sabs string, ddir *os.Root, dname, dabs, rootReal string, links *[]string) error {
 	li, err := sdir.Lstat(sname)
 	if err != nil {
 		return err
@@ -360,7 +394,11 @@ func copyEntry(sdir *os.Root, sname, sabs string, ddir *os.Root, dname, dabs, ro
 		if err != nil {
 			return err
 		}
-		return os.Symlink(target, dabs)
+		if err := os.Symlink(target, dabs); err != nil {
+			return err
+		}
+		*links = append(*links, dabs)
+		return nil
 	case mode.IsDir():
 		if err := ddir.Mkdir(dname, mode.Perm()|0o700); err != nil {
 			return err
@@ -388,7 +426,7 @@ func copyEntry(sdir *os.Root, sname, sabs string, ddir *os.Root, dname, dabs, ro
 			if strings.EqualFold(n, ".git") {
 				continue
 			}
-			if err := copyEntry(ssub, n, filepath.Join(sabs, n), dsub, n, filepath.Join(dabs, n), rootReal); err != nil {
+			if err := copyEntry(ssub, n, filepath.Join(sabs, n), dsub, n, filepath.Join(dabs, n), rootReal, links); err != nil {
 				return err
 			}
 		}

@@ -154,6 +154,44 @@ func TestFileOperationsStayInsideTheRoot(t *testing.T) {
 	sameTree(t, "a refused operation", before, snapshot(t, base))
 }
 
+// TestCopiedLinksAreCheckedWhereTheyGo copies links whose relative targets lead inside the root
+// where they are, but out of it or into .git from where they are copied to: each copy is
+// refused, and no link is left behind, not even inside a folder copy that is otherwise made.
+func TestCopiedLinksAreCheckedWhereTheyGo(t *testing.T) {
+	ws, root, _ := fsFixture(t)
+	for p, s := range map[string]string{"secret/id_rsa": "decoy\n", "d/gitlink/config": "decoy\n", "x/e/ok.txt": "ok\n"} {
+		p = filepath.Join(root, filepath.FromSlash(p))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(s), 0o644)
+	}
+	for name, target := range map[string]string{
+		"d/peek":     "../secret/id_rsa", // repo/secret/id_rsa here; base/secret/id_rsa from the root
+		"d/cfg":      "gitlink/config",   // d/gitlink/config here; .git/config through the root's gitlink
+		"x/e/peek":   "../../secret/id_rsa",
+		"x/e/inside": "ok.txt",
+	} {
+		if err := os.Symlink(target, filepath.Join(root, filepath.FromSlash(name))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := snapshot(t, root)
+	if err := ws.Copy("d/peek", "peek"); !errors.Is(err, ErrOutside) {
+		t.Errorf("copying a link that would lead out: %v; want ErrOutside", err)
+	}
+	if err := ws.Copy("d/cfg", "cfg"); !errors.Is(err, ErrGitDir) {
+		t.Errorf("copying a link that would lead into .git: %v; want ErrGitDir", err)
+	}
+	sameTree(t, "a refused link copy", before, snapshot(t, root))
+
+	// A folder: its links are checked once all of it is copied; the bad one is removed.
+	if err := ws.Copy("x/e", "e"); err == nil {
+		t.Error("copying a folder with a link that would lead out was allowed")
+	}
+	if got := snapshot(t, filepath.Join(root, "e")); got["peek"] != "" || got["inside"] != "-> ok.txt" {
+		t.Errorf("the folder copy: %v; want inside kept and peek removed", got)
+	}
+}
+
 func TestFileOperations(t *testing.T) {
 	ws, root, outside := fsFixture(t)
 	read := func(p string) string {
