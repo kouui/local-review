@@ -148,13 +148,6 @@ func TestPlaceFile(t *testing.T) {
 	})
 }
 
-func TestReservedHTMLElementIsNeverPlaced(t *testing.T) {
-	s := &Selector{Type: TypeHTMLElement, Element: &Element{CSS: "#x", Tag: "p"}}
-	if _, _, ok := Place(s, NewContent("<p id=x>hi</p>")); ok {
-		t.Fatal("html-element placed")
-	}
-}
-
 func TestSelectorJSONIsFlat(t *testing.T) {
 	for _, c := range []struct {
 		sel  *Selector

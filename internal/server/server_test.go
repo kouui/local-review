@@ -235,7 +235,7 @@ func TestCommentsOnAnyPartOfAFile(t *testing.T) {
 			t.Fatalf("%s: %d %v", bad, code, v)
 		}
 	}
-	if _, v := e.post("/api/comments", `{"body": "x", "target": {"path": "Foo.kt"}, "selector": {"type": "html-element"}}`); !strings.Contains(v["error"].(string), "not supported yet") {
+	if _, v := e.post("/api/comments", `{"body": "x", "target": {"path": "Foo.kt"}, "selector": {"type": "html-element", "css": "body"}}`); !strings.Contains(v["error"].(string), "not an HTML file") {
 		t.Fatalf("html-element: %v", v)
 	}
 	code, a := e.get("/api/anchors?path=New+File.md")

@@ -1,0 +1,182 @@
+package anchor
+
+import (
+	"strings"
+	"testing"
+)
+
+const site = `<!doctype html>
+<html>
+<head>
+  <title>Tips</title>
+  <link rel="stylesheet" href="css/site.css">
+</head>
+<body>
+  <header id="top">
+    <h1>Tip calculator</h1>
+  </header>
+  <main>
+    <p class="lead intro">Works out tips &amp; splits
+      bills.</p>
+    <p>Enter the bill below.</p>
+    <ul>
+      <li>Fast</li>
+      <li class="x">Fair</li>
+    </ul>
+    <table><tr><td>Bill</td><td>50.00</td></tr></table>
+    <img src="img/logo.png">
+  </main>
+</body>
+</html>
+`
+
+func mustElement(t *testing.T, src, css string) *Element {
+	t.Helper()
+	e, err := ElementAt(src, css)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func TestElementSelectors(t *testing.T) {
+	for _, c := range []struct{ css, want, tag, text, fallback string }{
+		{"#top > h1", "#top > h1", "h1", "Tip calculator", "Tip calculator"},
+		{"body > main > p.lead", "body > main > p.lead", "p", "Works out tips & splits bills.", "Works out tips &amp; splits"},
+		{"body > main > p:nth-of-type(1)", "body > main > p.lead", "p", "Works out tips & splits bills.", "Works out tips &amp; splits"},
+		{"body > main > p:nth-of-type(2)", "body > main > p:nth-of-type(2)", "p", "Enter the bill below.", "Enter the bill below."},
+		{"body > main > ul > li:nth-of-type(2)", "body > main > ul > li.x", "li", "Fair", "Fair"},
+		// The parser adds a tbody the source doesn't have, as a browser does.
+		{"body > main > table > tbody > tr > td:nth-of-type(2)", "body > main > table > tbody > tr > td:nth-of-type(2)", "td", "50.00", "50.00"},
+		{"body > main > img", "body > main > img", "img", "img/logo.png", ""},
+		{"body", "body", "body", "Tip calculator Works out tips & splits bills. Enter the bill below. Fast Fair Bi", "Tip calculator"},
+	} {
+		e := mustElement(t, site, c.css)
+		fb := ""
+		if e.Fallback != nil {
+			fb = e.Fallback.Exact
+		}
+		if e.CSS != c.want || e.Tag != c.tag || e.Text != c.text || fb != c.fallback {
+			t.Errorf("%s: got %q %q %q %q", c.css, e.CSS, e.Tag, e.Text, fb)
+		}
+	}
+	for _, bad := range []string{"body > main > p:nth-of-type(3)", "#nope", "div", "p[x]", "body >", ""} {
+		if _, err := ElementAt(site, bad); err == nil {
+			t.Errorf("%q: found", bad)
+		}
+	}
+}
+
+func TestFindElement(t *testing.T) {
+	lead := mustElement(t, site, "body > main > p.lead")
+	enter := mustElement(t, site, "body > main > p:nth-of-type(2)")
+	cell := mustElement(t, site, "body > main > table > tbody > tr > td:nth-of-type(2)")
+	logo := mustElement(t, site, "body > main > img")
+	for _, c := range []struct {
+		name string
+		e    *Element
+		src  string
+		// where it is found: lines, the path now, found only by its text; or not found
+		start, end int
+		css        string
+		byText, ok bool
+	}{
+		{"unchanged", enter, site, 14, 14, "body > main > p:nth-of-type(2)", false, true},
+		{"over two lines", lead, site, 12, 13, "body > main > p.lead", false, true},
+		{"in a table", cell, site, 19, 19, "body > main > table > tbody > tr > td:nth-of-type(2)", false, true},
+		{"an image", logo, site, 20, 20, "body > main > img", false, true},
+		{"a sibling inserted before it", enter,
+			strings.Replace(site, "    <p>Enter", "    <p>New first paragraph.</p>\n    <p>Enter", 1),
+			15, 15, "body > main > p:nth-of-type(3)", false, true},
+		{"its class changed", lead, strings.Replace(site, `class="lead intro"`, `class="summary"`, 1),
+			12, 13, "body > main > p.summary", false, true},
+		{"an id added", enter, strings.Replace(site, "<p>Enter", `<p id="enter" data-x="1">Enter`, 1),
+			14, 14, "#enter", false, true},
+		{"moved into another element", enter,
+			strings.Replace(strings.Replace(site, "    <p>Enter the bill below.</p>\n", "", 1), "<h1>Tip calculator</h1>", "<h1>Tip calculator</h1><p>Enter the bill below.</p>", 1),
+			9, 9, "#top > p", false, true},
+		{"its text changed: found by its fallback quote", enter,
+			strings.Replace(site, "Enter the bill below.", "Enter the bill below. Then press Tip.", 1),
+			14, 14, "", true, true},
+		{"its text changed completely", enter, strings.Replace(site, "Enter the bill below.", "Type an amount.", 1), 0, 0, "", false, false},
+		{"deleted", enter, strings.Replace(site, "    <p>Enter the bill below.</p>\n", "", 1), 0, 0, "", false, false},
+		{"its image changed", logo, strings.Replace(site, "img/logo.png", "img/logo.svg", 1), 0, 0, "", false, false},
+	} {
+		f, ok := Find(&Selector{Type: TypeHTMLElement, Element: c.e}, NewContent(c.src))
+		if ok != c.ok || f.Start != c.start || f.End != c.end || f.CSS != c.css || f.ByText != c.byText {
+			t.Errorf("%s: got %+v %v", c.name, f, ok)
+		}
+	}
+}
+
+func TestElementSpansTheSource(t *testing.T) {
+	src := "<ul>\n<li>one\n<li>two\n</ul>\n<p>a<br>b\n<div>x</div>"
+	p := parsePage(src)
+	for css, want := range map[string]string{
+		"body > ul > li:nth-of-type(1)": "<li>one\n",
+		"body > ul > li:nth-of-type(2)": "<li>two\n",
+		"body > ul":                     "<ul>\n<li>one\n<li>two\n</ul>",
+		"body > p > br":                 "<br>",
+		"body > div":                    "<div>x</div>",
+		"body":                          src,
+	} {
+		n := p.query(css)
+		if n == nil {
+			t.Fatalf("%s: not found", css)
+		}
+		if s := p.at[n]; src[s.from:s.to] != want {
+			t.Errorf("%s: %q, want %q", css, src[s.from:s.to], want)
+		}
+	}
+}
+
+func TestPageText(t *testing.T) {
+	src := "<p>Fish &amp; chips\r\n<b>to go</b></p><script>var x = '<b>';</script><p>caf&eacute; &copy;2026 &nope; a&b</p>"
+	p := parsePage(src)
+	if want := "Fish & chips\nto gocafé ©2026 &nope; a&b"; p.text != want {
+		t.Fatalf("text %q, want %q", p.text, want)
+	}
+	for i := range p.text {
+		if s := p.textAt[i]; s.from < 0 || s.to > len(src) || s.from >= s.to {
+			t.Fatalf("byte %d maps to %v", i, s)
+		}
+	}
+	// Text selected on the page is quoted from the source.
+	for _, c := range []struct{ exact, prefix, want string }{
+		{"chips\nto go", "", "chips\r\n<b>to go"},
+		{"& chips", "", "&amp; chips"},
+		{"café", "", "caf&eacute;"},
+		{"a&b", "", "a&b"},
+	} {
+		q, err := PageQuote(src, &Quote{Exact: c.exact, Prefix: c.prefix})
+		if err != nil || q.Exact != c.want {
+			t.Errorf("%q: %+v %v", c.exact, q, err)
+			continue
+		}
+		// And back: the source shows the same text.
+		from, to, _ := FindQuote(src, q)
+		if back := ShownQuote(NewContent(src), from, to); back == nil || back.Exact != c.exact {
+			t.Errorf("%q shows %+v", q.Exact, back)
+		}
+	}
+	if _, err := PageQuote(src, &Quote{Exact: "var x"}); err == nil {
+		t.Error("found a script's text")
+	}
+	// Several occurrences: the context decides.
+	two := "<p>tip</p><p>no tip here</p>"
+	q, err := PageQuote(two, &Quote{Exact: "tip", Prefix: "no ", Suffix: " here"})
+	if err != nil || q.Position != 16 {
+		t.Errorf("second tip: %+v %v", q, err)
+	}
+	if ShownQuote(NewContent(src), strings.Index(src, "<script>"), strings.Index(src, "</script>")) != nil {
+		t.Error("a script shows text")
+	}
+}
+
+func TestIsHTML(t *testing.T) {
+	for p, want := range map[string]bool{"index.html": true, "a/b.HTM": true, "x.xhtml": false, "html": false, "a.html.txt": false} {
+		if IsHTML(p) != want {
+			t.Errorf("%s", p)
+		}
+	}
+}

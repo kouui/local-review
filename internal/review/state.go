@@ -71,9 +71,11 @@ func (l *Location) Type() string {
 
 // Annotation is where an anchored line is now; it is computed for output, never stored.
 type Annotation struct {
-	CurrentLine  *int `json:"current_line"`
-	CurrentStart *int `json:"current_start"`
-	Outdated     bool `json:"outdated"`
+	CurrentLine  *int   `json:"current_line"`
+	CurrentStart *int   `json:"current_start"`
+	Outdated     bool   `json:"outdated"`
+	css          string // an element's CSS path now
+	byText       bool   // an element found only by the quote of its text
 }
 
 // Comment is a review comment (a draft until its review is submitted) and its thread.

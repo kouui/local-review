@@ -22,7 +22,7 @@
         "branch": { "type": ["string", "null"], "description": "The stack branch the comment belongs to; absent or null for none." },
         "submitted_at": { "type": "string" },
         "archived_at": { "type": "string" },
-        "current_line": { "type": ["integer", "null"], "minimum": 1, "description": "The last line the selector covers now; null for a whole file, a general comment, or when outdated." },
+        "current_line": { "type": ["integer", "null"], "minimum": 1, "description": "The last line the selector covers now (an element: the line of its end tag); null for a whole file, a general comment, or when outdated." },
         "current_start": { "type": ["integer", "null"], "minimum": 1, "description": "The first line it covers now." },
         "outdated": { "type": "boolean", "description": "The selector is no longer found in the file (the line or quote changed, or the file is gone)." }
       },
@@ -101,13 +101,13 @@
     },
     "htmlElement": {
       "type": "object",
-      "description": "Reserved for the HTML preview: an element of the rendered page. Not made yet.",
+      "description": "An element of an HTML file's rendered page (made in the HTML preview), found again by its CSS path while it has the same tag and text, else by its tag and text, else by its fallback quote.",
       "properties": {
         "type": { "const": "html-element" },
-        "css": { "type": "string" },
-        "tag": { "type": "string" },
-        "text": { "type": "string" },
-        "fallback": { "$ref": "#/$defs/quote" }
+        "css": { "type": "string", "minLength": 1, "description": "The path to the element from <html> when it was made: steps joined by \" > \", each #id (unique in the page), or the tag with a class or :nth-of-type(n) that tells it from its siblings." },
+        "tag": { "type": "string", "minLength": 1 },
+        "text": { "type": "string", "description": "The element's text with whitespace collapsed, cut to 80 characters (for an element without text, such as an image: its alt, title, src or href)." },
+        "fallback": { "$ref": "#/$defs/quote", "description": "A quote of the start of the element's text in the source, for when the element itself is not found." }
       },
       "required": ["type", "css", "tag", "text"],
       "additionalProperties": false

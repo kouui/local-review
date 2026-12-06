@@ -1,0 +1,566 @@
+package anchor
+
+// HTML pages, for html-element selectors and the preview: the element tree as a browser builds
+// it, where each element sits in the source, CSS paths to elements, and the page's text as the
+// browser shows it (so text selected on the rendered page can be found in the source).
+
+import (
+	"bytes"
+	"fmt"
+	"path"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/net/html"
+)
+
+// FingerprintLen is how many characters of an element's text its selector stores.
+const FingerprintLen = 80
+
+// fallbackLen is how many characters of an element's first text its fallback quote takes at most:
+// a short start of the text survives more edits than the whole of it.
+const fallbackLen = 40
+
+// IsHTML reports whether a file is shown as a page in the preview.
+func IsHTML(p string) bool {
+	ext := strings.ToLower(path.Ext(p))
+	return ext == ".html" || ext == ".htm"
+}
+
+// marker is the attribute the parser carries from each start tag to its element, so an element
+// knows where it starts in the source. It is removed again once the tree is built.
+const marker = "data-local-review-at"
+
+// unshown elements hold text that a page doesn't show (or not as text of the page).
+var unshown = map[string]bool{"script": true, "style": true, "noscript": true, "template": true, "title": true,
+	"textarea": true, "xmp": true, "iframe": true, "noembed": true, "noframes": true}
+
+var voids = map[string]bool{"area": true, "base": true, "br": true, "col": true, "embed": true, "hr": true, "img": true,
+	"input": true, "link": true, "meta": true, "source": true, "track": true, "wbr": true}
+
+// closedBySibling are elements whose end tag may be left out: the next one of the same name ends
+// them.
+var closedBySibling = map[string]bool{"li": true, "dt": true, "dd": true, "p": true, "option": true, "tr": true,
+	"td": true, "th": true}
+
+// span is a range of source bytes [from, to).
+type span struct{ from, to int }
+
+// page is a parsed HTML file.
+type page struct {
+	src   string
+	html  *html.Node // the <html> element
+	at    map[*html.Node]span
+	order []*html.Node // elements in document order
+	ids   map[string]int
+	// text is the page's text, without what it doesn't show; textAt is the source of each byte.
+	text   string
+	textAt []span
+	fps    map[*html.Node]string
+}
+
+type token struct {
+	start      bool // a start tag that may have content
+	name       string
+	from, to   int
+	end        bool
+	selfClosed bool
+}
+
+// parsePage parses src as a browser would.
+func parsePage(src string) *page {
+	p := &page{src: src, at: map[*html.Node]span{}, ids: map[string]int{}, fps: map[*html.Node]string{}}
+	var toks []token
+	var marked strings.Builder
+	var text strings.Builder
+	z := html.NewTokenizer(strings.NewReader(src))
+	off := 0
+	inUnshown, inTemplate := false, 0
+	for {
+		tt := z.Next()
+		if tt == html.ErrorToken {
+			break
+		}
+		raw := z.Raw()
+		from := off
+		off += len(raw)
+		switch tt {
+		case html.StartTagToken, html.SelfClosingTagToken:
+			name, _ := z.TagName()
+			n := string(name)
+			// Mark the tag right after its name: <div class=x> becomes <div data-...="7" class=x>.
+			k := len(toks)
+			toks = append(toks, token{start: tt == html.StartTagToken && !voids[n], selfClosed: tt == html.SelfClosingTagToken,
+				name: n, from: from, to: off})
+			marked.Write(raw[:1+len(name)])
+			fmt.Fprintf(&marked, ` %s="%d"`, marker, k)
+			marked.Write(raw[1+len(name):])
+			if n == "template" && tt == html.StartTagToken {
+				inTemplate++
+			} else if unshown[n] && tt == html.StartTagToken {
+				inUnshown = true
+			}
+			continue
+		case html.EndTagToken:
+			name, _ := z.TagName()
+			n := string(name)
+			toks = append(toks, token{end: true, name: n, from: from, to: off})
+			if n == "template" && inTemplate > 0 {
+				inTemplate--
+			}
+			inUnshown = false
+		case html.TextToken:
+			if !inUnshown && inTemplate == 0 {
+				p.addText(&text, raw, from)
+			}
+		}
+		marked.Write(raw)
+	}
+	p.text = text.String()
+	ends := endsOf(toks, len(src))
+
+	root, err := html.Parse(strings.NewReader(marked.String()))
+	if err != nil {
+		return p
+	}
+	var walk func(n *html.Node) span
+	walk = func(n *html.Node) span {
+		s := span{-1, -1}
+		if n.Type == html.ElementNode {
+			p.order = append(p.order, n)
+			if n.Data == "html" && p.html == nil {
+				p.html = n
+			}
+			attrs := n.Attr[:0]
+			for _, a := range n.Attr {
+				if a.Key == marker && a.Namespace == "" {
+					if k, err := strconv.Atoi(a.Val); err == nil && k < len(toks) {
+						s = span{toks[k].from, ends[k]}
+					}
+					continue
+				}
+				if a.Key == "id" && a.Namespace == "" {
+					p.ids[a.Val]++
+				}
+				attrs = append(attrs, a)
+			}
+			n.Attr = attrs
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			cs := walk(c)
+			// An element the parser made up (html, head, body, tbody) spans its children.
+			if cs.from >= 0 && n.Type == html.ElementNode {
+				if s.from < 0 || cs.from < s.from {
+					s.from = cs.from
+				}
+				s.to = max(s.to, cs.to)
+			}
+		}
+		if n.Type == html.ElementNode && s.from >= 0 {
+			p.at[n] = s
+		}
+		return s
+	}
+	walk(root)
+	return p
+}
+
+// endsOf works out where each start tag's element ends in the source: after its end tag, or where
+// an enclosing element (or a next sibling, for elements like li and p) ends it without one.
+func endsOf(toks []token, size int) []int {
+	ends := make([]int, len(toks))
+	var open []int
+	for k, t := range toks {
+		switch {
+		case t.end:
+			for i := len(open) - 1; i >= 0; i-- {
+				if toks[open[i]].name != t.name {
+					continue
+				}
+				for _, j := range open[i+1:] {
+					ends[j] = t.from
+				}
+				ends[open[i]] = t.to
+				open = open[:i]
+				break
+			}
+		case t.start:
+			if top := len(open) - 1; top >= 0 && closedBySibling[t.name] && toks[open[top]].name == t.name {
+				ends[open[top]] = t.from
+				open = open[:top]
+			}
+			open = append(open, k)
+		default:
+			ends[k] = t.to
+		}
+	}
+	for _, j := range open {
+		ends[j] = size
+	}
+	return ends
+}
+
+// addText appends a text token's characters, as the page shows them, to the page's text: with
+// character references decoded and CR LF read as LF. Each byte added maps back to its source.
+func (p *page) addText(text *strings.Builder, raw []byte, at int) {
+	emit := func(s string, from, to int) {
+		text.WriteString(s)
+		for range len(s) {
+			p.textAt = append(p.textAt, span{from, to})
+		}
+	}
+	for i := 0; i < len(raw); {
+		c := raw[i]
+		switch {
+		case c == '\r':
+			if i+1 < len(raw) && raw[i+1] == '\n' {
+				i++
+				continue
+			}
+			emit("\n", at+i, at+i+1)
+			i++
+			continue
+		case c == 0:
+			i++
+			continue
+		case c == '&':
+			if j := bytes.IndexByte(raw[i:min(len(raw), i+40)], ';'); j > 1 {
+				ref := string(raw[i : i+j+1])
+				if dec := html.UnescapeString(ref); dec != ref {
+					emit(dec, at+i, at+i+j+1)
+					i += j + 1
+					continue
+				}
+			}
+		}
+		_, size := utf8.DecodeRune(raw[i:])
+		emit(string(raw[i:i+size]), at+i, at+i+size)
+		i += size
+	}
+}
+
+func attr(n *html.Node, key string) string {
+	for _, a := range n.Attr {
+		if a.Key == key && a.Namespace == "" {
+			return a.Val
+		}
+	}
+	return ""
+}
+
+// plainName is an id or class a CSS path uses as it is; others would need escaping, and the
+// path uses the element's position instead. The preview's annotation script follows the same rule.
+var plainName = regexp.MustCompile(`^-?[A-Za-z_][A-Za-z0-9_-]*$`)
+
+func elementChildren(n *html.Node, tag string) []*html.Node {
+	var out []*html.Node
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == html.ElementNode && (tag == "" || c.Data == tag) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// cssPath is the path to an element from the page's <html>, the way the annotation script makes
+// it: each step is the element's #id when that is unique in the page (and the path starts
+// there), otherwise its tag, made unique among same-tag siblings by a class only it has or else
+// by :nth-of-type. Steps are joined by " > ".
+func (p *page) cssPath(e *html.Node) string {
+	var parts []string
+	for n := e; n != nil && n.Type == html.ElementNode && n != p.html; n = n.Parent {
+		if id := attr(n, "id"); plainName.MatchString(id) && p.ids[id] == 1 {
+			parts = append(parts, "#"+id)
+			break
+		}
+		step := n.Data
+		if n.Parent != nil {
+			if sibs := elementChildren(n.Parent, n.Data); len(sibs) > 1 {
+				if cls := uniqueClass(n, sibs); cls != "" {
+					step += "." + cls
+				} else {
+					for i, s := range sibs {
+						if s == n {
+							step += fmt.Sprintf(":nth-of-type(%d)", i+1)
+						}
+					}
+				}
+			}
+		}
+		parts = append(parts, step)
+	}
+	if len(parts) == 0 {
+		return "html"
+	}
+	for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
+		parts[i], parts[j] = parts[j], parts[i]
+	}
+	return strings.Join(parts, " > ")
+}
+
+// uniqueClass is the first plain class of n that none of its same-tag siblings has.
+func uniqueClass(n *html.Node, sibs []*html.Node) string {
+	for _, cls := range strings.Fields(attr(n, "class")) {
+		if !plainName.MatchString(cls) {
+			continue
+		}
+		shared := false
+		for _, s := range sibs {
+			if s != n && hasClass(s, cls) {
+				shared = true
+				break
+			}
+		}
+		if !shared {
+			return cls
+		}
+	}
+	return ""
+}
+
+func hasClass(n *html.Node, cls string) bool {
+	for _, c := range strings.Fields(attr(n, "class")) {
+		if c == cls {
+			return true
+		}
+	}
+	return false
+}
+
+// step is one part of a CSS path: #id, or tag[.class...][:nth-of-type(n)].
+type step struct {
+	id, tag string
+	classes []string
+	nth     int
+}
+
+var stepRe = regexp.MustCompile(`^(?:#(-?[A-Za-z_][A-Za-z0-9_-]*)|([A-Za-z][A-Za-z0-9-]*)((?:\.-?[A-Za-z_][A-Za-z0-9_-]*)*)(?::nth-of-type\(([1-9][0-9]*)\))?)$`)
+
+func parseCSS(css string) ([]step, bool) {
+	var out []step
+	for _, part := range strings.Split(css, ">") {
+		m := stepRe.FindStringSubmatch(strings.TrimSpace(part))
+		if m == nil {
+			return nil, false
+		}
+		s := step{id: m[1], tag: strings.ToLower(m[2])}
+		if m[3] != "" {
+			s.classes = strings.Split(m[3][1:], ".")
+		}
+		if m[4] != "" {
+			s.nth, _ = strconv.Atoi(m[4])
+		}
+		out = append(out, s)
+	}
+	return out, len(out) > 0
+}
+
+func (s step) matches(n *html.Node) bool {
+	if n.Type != html.ElementNode || !strings.EqualFold(n.Data, s.tag) {
+		return false
+	}
+	for _, c := range s.classes {
+		if !hasClass(n, c) {
+			return false
+		}
+	}
+	if s.nth > 0 {
+		sibs := elementChildren(n.Parent, n.Data)
+		return s.nth <= len(sibs) && sibs[s.nth-1] == n
+	}
+	return true
+}
+
+// query finds the element a CSS path (of the form cssPath makes) points to, or nil.
+func (p *page) query(css string) *html.Node {
+	steps, ok := parseCSS(css)
+	if !ok || p.html == nil {
+		return nil
+	}
+	var cur []*html.Node
+	first := steps[0]
+	switch {
+	case first.id != "":
+		if p.ids[first.id] != 1 {
+			return nil
+		}
+		for _, n := range p.order {
+			if attr(n, "id") == first.id {
+				cur = []*html.Node{n}
+			}
+		}
+	case first.tag == "html":
+		cur = []*html.Node{p.html}
+	default:
+		for _, c := range elementChildren(p.html, "") {
+			if first.matches(c) {
+				cur = append(cur, c)
+			}
+		}
+	}
+	for _, s := range steps[1:] {
+		var next []*html.Node
+		for _, n := range cur {
+			for _, c := range elementChildren(n, "") {
+				if s.matches(c) {
+					next = append(next, c)
+				}
+			}
+		}
+		cur = next
+	}
+	if len(cur) == 0 {
+		return nil
+	}
+	return cur[0]
+}
+
+// fingerprint is an element's text as the page shows it, with runs of whitespace as one space,
+// cut to FingerprintLen characters. An element without text (an image, say) is known by its
+// first descriptive attribute instead.
+func (p *page) fingerprint(e *html.Node) string {
+	if fp, ok := p.fps[e]; ok {
+		return fp
+	}
+	var b strings.Builder
+	var walk func(*html.Node) bool
+	walk = func(x *html.Node) bool {
+		for c := x.FirstChild; c != nil; c = c.NextSibling {
+			switch {
+			case c.Type == html.TextNode:
+				for _, f := range strings.Fields(c.Data) {
+					if b.Len() > 0 {
+						b.WriteByte(' ')
+					}
+					b.WriteString(f)
+					if utf8.RuneCountInString(b.String()) >= FingerprintLen {
+						return false
+					}
+				}
+			case c.Type == html.ElementNode && !unshown[c.Data]:
+				if !walk(c) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	walk(e)
+	fp := firstRunes(b.String(), FingerprintLen)
+	if fp == "" {
+		for _, k := range []string{"alt", "title", "aria-label", "src", "href", "placeholder", "value", "name"} {
+			if v := strings.Join(strings.Fields(attr(e, k)), " "); v != "" {
+				fp = firstRunes(v, FingerprintLen)
+				break
+			}
+		}
+	}
+	p.fps[e] = fp
+	return fp
+}
+
+// lines is the first and last line of a source span.
+func (p *page) lines(s span) (int, int) {
+	return LineAt(p.src, s.from), LineAt(p.src, max(s.from, s.to-1))
+}
+
+// textIn is the range [i, j) of the page's text whose source lies within [from, to).
+func (p *page) textIn(from, to int) (int, int) {
+	i := sort.Search(len(p.textAt), func(k int) bool { return p.textAt[k].from >= from })
+	j := sort.Search(len(p.textAt), func(k int) bool { return p.textAt[k].to > to })
+	return i, max(i, j)
+}
+
+// ElementAt builds the selector of the element a CSS path finds in an HTML page: the path as
+// cssPath makes it, its tag, its text's fingerprint, and a quote of the start of its first text
+// in the source to fall back on.
+func ElementAt(src, css string) (*Element, error) {
+	p := parsePage(src)
+	n := p.query(css)
+	if n == nil {
+		return nil, fmt.Errorf("no element at %s in the file (the page's scripts may have made it)", css)
+	}
+	e := &Element{CSS: p.cssPath(n), Tag: n.Data, Text: p.fingerprint(n)}
+	s := p.at[n]
+	i, j := p.textIn(s.from, s.to)
+	for ; i < j; i++ {
+		if r, _ := utf8.DecodeRuneInString(p.text[i:]); !isSpace(r) {
+			break
+		}
+	}
+	if i < j {
+		// The source of the first text from there, up to the next tag or the end of the line.
+		from, end := p.textAt[i].from, s.to
+		if k := strings.IndexAny(src[from:end], "<\n"); k >= 0 {
+			end = from + k
+		}
+		if exact := strings.TrimRightFunc(firstRunes(src[from:end], fallbackLen), isSpace); exact != "" {
+			if q, err := QuoteAt(src, exact, utf8.RuneCountInString(src[:from])); err == nil {
+				e.Fallback = q
+			}
+		}
+	}
+	return e, nil
+}
+
+func isSpace(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' }
+
+// findElement finds an element selector in a page: the element its path points to while that has
+// the same tag and text; else the element with that tag and text (the one whose path is most like
+// the old one, when there are several), which follows an element that moved or whose attributes
+// changed; else, when its text changed, the fallback quote.
+func (p *page) findElement(e *Element) (Found, bool) {
+	at := func(n *html.Node) (Found, bool) {
+		s := p.at[n]
+		start, end := p.lines(s)
+		return Found{Start: start, End: end, From: s.from, To: s.to, CSS: p.cssPath(n)}, true
+	}
+	if n := p.query(e.CSS); n != nil && strings.EqualFold(n.Data, e.Tag) && p.fingerprint(n) == e.Text {
+		return at(n)
+	}
+	var best *html.Node
+	bestScore := -1
+	for _, n := range p.order {
+		if !strings.EqualFold(n.Data, e.Tag) || p.fingerprint(n) != e.Text {
+			continue
+		}
+		if score := commonPrefix(p.cssPath(n), e.CSS); score > bestScore {
+			best, bestScore = n, score
+		}
+	}
+	if best != nil {
+		return at(best)
+	}
+	if from, to, ok := FindQuote(p.src, e.Fallback); ok {
+		start, end := p.lines(span{from, to})
+		return Found{Start: start, End: end, From: from, To: to, ByText: true}, true
+	}
+	return Found{}, false
+}
+
+// PageQuote turns a quote of a page's text, as the browser shows it (selected on the rendered
+// page), into the quote of its source in the HTML file.
+func PageQuote(src string, q *Quote) (*Quote, error) {
+	p := parsePage(src)
+	from, to, ok := FindQuote(p.text, q)
+	if !ok {
+		return nil, fmt.Errorf("the selected text is not in the file (the page's scripts may have made it)")
+	}
+	s := p.textAt[from].from
+	return QuoteAt(src, src[s:p.textAt[to-1].to], utf8.RuneCountInString(src[:s]))
+}
+
+// ShownQuote is the text a page shows for the source bytes [from, to) of content, as a quote of
+// the page's text (with the shown text around it), or nil when that source shows no text.
+func ShownQuote(c *Content, from, to int) *Quote {
+	p := c.page()
+	i, j := p.textIn(from, to)
+	if i >= j {
+		return nil
+	}
+	return &Quote{Exact: p.text[i:j], Prefix: lastRunes(p.text[:i], QuoteContext), Suffix: firstRunes(p.text[j:], QuoteContext),
+		Position: utf8.RuneCountInString(p.text[:i])}
+}

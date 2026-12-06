@@ -134,10 +134,14 @@ type Anchors struct {
 	Comments []AnchorAt `json:"comments"`
 }
 
-// AnchorAt is one comment's place in the content.
+// AnchorAt is one comment's place in the content. In an HTML file it also says where the comment
+// is on the rendered page: the CSS path of its element, or the text the page shows for its quote
+// (or for an element found only by its text).
 type AnchorAt struct {
 	ID string `json:"id"`
 	*Annotation
+	Element string        `json:"element,omitempty"`
+	Text    *anchor.Quote `json:"text,omitempty"`
 }
 
 // Anchors lists the comments that are about the file p at rev ("" for the working tree), with
@@ -167,6 +171,7 @@ func (r *Repo) Anchors(p, rev string) (*Anchors, error) {
 		out.Hash = blobID(data)
 		shown = anchor.NewContent(textutil.DecodeUTF8(data))
 	}
+	html := readable && anchor.IsHTML(p)
 	branch := r.Git.Branch()
 	// The content of each other place a comment can be about, read once: a commit's file (rev),
 	// or the live file of a branch ("" for the checked-out one).
@@ -217,7 +222,15 @@ func (r *Repo) Anchors(p, rev string) (*Anchors, error) {
 			default:
 				continue
 			}
-			out.Comments = append(out.Comments, AnchorAt{ID: c.ID, Annotation: annotation(position(&c.Location, func() *anchor.Content { return shown }))})
+			f, ok := position(&c.Location, func() *anchor.Content { return shown })
+			at := AnchorAt{ID: c.ID, Annotation: annotation(f, ok)}
+			if ok && html {
+				at.Element = f.CSS
+				if f.CSS == "" && f.From < f.To {
+					at.Text = anchor.ShownQuote(shown, f.From, f.To)
+				}
+			}
+			out.Comments = append(out.Comments, at)
 		}
 		return nil
 	})
