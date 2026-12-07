@@ -56,7 +56,8 @@ export class UiStore {
   /** Global, like the file list width: a way of reading diffs, not a per-repo setting. */
   sideBySide = $state(false);
   chatOpen = $state(false);
-  chatSeen = $state(0);
+  /** The agent's last message the reviewer has seen (see unreadAnswers). */
+  chatSeen = $state<string | number | null>(null);
   banner = $state.raw<Banner>(null);
   /** Open comment forms, by formKey(file path). */
   forms = $state<Record<string, CommentForm[]>>({});
@@ -81,7 +82,8 @@ export class UiStore {
     this.display = prefs.get('display', 'diff') === 'snapshot' ? 'snapshot' : 'diff';
     this.filesShown = prefs.get('files', '1') !== '0';
     this.chatOpen = prefs.get('chat', '0') === '1';
-    this.chatSeen = +prefs.get('chatSeen', '0') || 0;
+    // The agent's last message seen; until the chat is next opened, the count an older page kept.
+    this.chatSeen = prefs.get('chatSeenId', '') || +prefs.get('chatSeen', '0') || null;
     this.sideBySide = getGlobal(SBS_KEY) === '1';
     const w = +(getGlobal(FILES_W_KEY) ?? '') || null;
     this.filesWidth = w;
@@ -138,10 +140,12 @@ export class UiStore {
     this.prefs.set('chat', open ? '1' : '0');
   }
 
-  markChatSeen(n: number) {
-    if (this.chatSeen === n) return;
-    this.chatSeen = n;
-    this.prefs.set('chatSeen', String(n));
+  /** Remembers the agent's last message as seen (see unreadAnswers): its id, or null for none. */
+  markChatSeen(id: string | null) {
+    if (this.chatSeen === id) return;
+    this.chatSeen = id;
+    this.prefs.set('chatSeenId', id);
+    this.prefs.set('chatSeen', null); // the count an older page kept
   }
 
   showBanner(key: Key, params?: Params, reload = false) {

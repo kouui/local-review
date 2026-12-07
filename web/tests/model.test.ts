@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { kindOf, sortByKind, sumLines } from '../src/lib/kinds';
 import { linesLabel } from '../src/lib/labels';
 import { placeComments, sideFor, visibleOn } from '../src/lib/placement';
-import { reconcile } from '../src/lib/state/review.svelte';
+import { lastAnswer, reconcile, unreadAnswers } from '../src/lib/state/review.svelte';
 import { movedPath, parentOf } from '../src/lib/state/snapshot.svelte';
 import { splitText } from '../src/lib/text';
 import { allDirs, dirsOf, fileTree, isDir } from '../src/lib/tree';
-import type { Comment, FileDiff, Selector, Side } from '../src/lib/types';
+import type { ChatMessage, Comment, FileDiff, Selector, Side } from '../src/lib/types';
 import { locText, placeRequest, requestAt, shortQuote } from '../src/lib/location';
 
 const fd = (path: string, extra: Partial<FileDiff> = {}): FileDiff => ({
@@ -160,6 +160,29 @@ describe('reconcile', () => {
     expect(next[0]).toBe(a);
     expect(next[1]).not.toBe(b);
     expect(reconcile(old, [b, a])).toEqual([b, a]);
+  });
+});
+
+describe('unread answers', () => {
+  const msg = (id: string, author = 'agent'): ChatMessage => ({ id, author, body: id, at: '' });
+  const chat = [msg('m1', 'reviewer'), msg('a1'), msg('m2', 'reviewer'), msg('a2'), msg('a3')];
+  it('counts the agent messages after the last one seen', () => {
+    expect(lastAnswer(chat)).toBe('a3');
+    expect(lastAnswer([msg('m1', 'reviewer')])).toBeNull();
+    expect(unreadAnswers(chat, 'a3')).toBe(0);
+    expect(unreadAnswers(chat, 'a1')).toBe(2);
+    expect(unreadAnswers(chat, null)).toBe(3);
+    expect(unreadAnswers([], null)).toBe(0);
+  });
+  it('counts every answer left once the one seen was archived, whatever the chat starts with', () => {
+    // clean archived up to a2, the last answer seen; the reviewer asked again and a4 came.
+    expect(unreadAnswers([msg('m3', 'reviewer'), msg('a4')], 'a2')).toBe(1);
+    expect(unreadAnswers([msg('m3', 'reviewer')], 'a2')).toBe(0);
+    expect(unreadAnswers([], 'a2')).toBe(0);
+  });
+  it('reads the count an older page kept', () => {
+    expect(unreadAnswers(chat, 1)).toBe(2);
+    expect(unreadAnswers(chat, 5)).toBe(0);
   });
 });
 

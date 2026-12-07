@@ -60,7 +60,7 @@ describe('comments-v2 schema', () => {
 });
 
 // archive.json (docs/schema/archive-v2.schema.json): the threads and chat messages `clean` took
-// out of state.json.
+// out of state.json. e2e/30-clean-chat.spec.ts checks a real one against it.
 const archiveSchema = JSON.parse(readFileSync(resolve(__dirname, '../../docs/schema/archive-v2.schema.json'), 'utf8'));
 const archiveAjv = new Ajv2020({ allErrors: true, strict: true });
 archiveAjv.addSchema(schema);

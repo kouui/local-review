@@ -6,6 +6,7 @@
   import { autofocus, focusToggle } from '../../lib/actions';
   import { placeRequest, placeText, revTag } from '../../lib/location';
   import { useApp } from '../../lib/state/app.svelte';
+  import { lastAnswer } from '../../lib/state/review.svelte';
   import ChatMessage from './ChatMessage.svelte';
 
   const { review, diff, ui } = useApp();
@@ -15,11 +16,11 @@
   let error = $state('');
   let nearBottom = true;
 
-  const agentCount = $derived(review.chat.filter((m) => m.author !== 'reviewer').length);
+  const answer = $derived(lastAnswer(review.chat));
   const last = $derived(review.chat[review.chat.length - 1]);
   const on = $derived(review.watching || !!review.chatWorking);
 
-  $effect(() => ui.markChatSeen(agentCount));
+  $effect(() => ui.markChatSeen(answer));
   // Follow new messages when the log was scrolled to (near) the bottom.
   $effect.pre(() => {
     void review.chat;

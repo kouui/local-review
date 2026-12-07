@@ -8,6 +8,7 @@
   // chat and file headers stick below it at --header-h, which follows its height.
   import { t } from '../../lib/i18n/index.svelte';
   import { useApp } from '../../lib/state/app.svelte';
+  import { unreadAnswers } from '../../lib/state/review.svelte';
   import Icon from '../common/Icon.svelte';
   import DiffControls from './DiffControls.svelte';
   import SnapshotControls from './SnapshotControls.svelte';
@@ -34,7 +35,7 @@
     tally.waiting && t('counts.waiting', { n: tally.waiting }),
   ].filter(Boolean).join(' · '));
   const submit = $derived(review.drafts ? t('header.submitN', { n: review.drafts }) : t('header.submit'));
-  const unread = $derived(Math.max(0, review.chat.filter((m) => m.author !== 'reviewer').length - ui.chatSeen));
+  const unread = $derived(unreadAnswers(review.chat, ui.chatSeen));
 
   let header: HTMLElement;
   let ruler: HTMLElement;
