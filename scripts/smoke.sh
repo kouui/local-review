@@ -85,6 +85,7 @@ expect "$out" "tipcalc  feature/split-bill" "worktrees"
 step "local-review watch (in the background)"
 (PATH="$work/path" exec "$work/bin/local-review" watch) > "$work/watch.log" 2>&1 &
 pids+=($!)
+watcher=$! watcher_at=$(( ${#pids[@]} - 1 ))
 for _ in $(seq 50); do [ -f .git/local-review/watch.heartbeat ] && break; sleep 0.1; done
 [ -f .git/local-review/watch.heartbeat ] || fail "watch keeps no heartbeat"
 # wait_for FILE PATTERN: until FILE has PATTERN (at most 10 s).
@@ -143,32 +144,41 @@ expect "$out" "Rounding happens once, in cents." "chat -m - (stdin)"
 expect "$(local-review chat)" "(0 unanswered)" "chat after the answer"
 
 step "local-review watch --once"
+# The agent runs watch --once in the background, handles what it reports, then starts it again.
+# What the reviewer sends while no watch runs is reported as soon as the next one starts.
+kill -INT "$watcher"
+code=0; wait "$watcher" || code=$?
+[ "$code" = 130 ] || fail "watch, interrupted, exited with $code instead of 130"
+unset "pids[$watcher_at]" # reaped: cleanup must not signal its pid
+[ -f .git/local-review/watch.heartbeat ] && fail "the heartbeat stayed after watch stopped"
+post /api/chat '{"body":"Thanks!"}' >/dev/null
+# exited WHAT: watch --once exits within 10 s, and successfully.
+exited() {
+  for _ in $(seq 100); do kill -0 "$once" 2>/dev/null || break; sleep 0.1; done
+  kill -0 "$once" 2>/dev/null && fail "$1 did not exit"
+  # It has exited: cleanup no longer needs to stop it (and must not signal its pid once reaped).
+  unset "pids[$(( ${#pids[@]} - 1 ))]"
+  wait "$once" || fail "$1 failed"
+}
 (PATH="$work/path" exec "$work/bin/local-review" watch --once) > "$work/once.log" 2>&1 &
 pids+=($!)
 once=$!
-sleep 0.5
-post /api/chat '{"body":"Thanks!"}' >/dev/null
-for _ in $(seq 100); do kill -0 "$once" 2>/dev/null || break; sleep 0.1; done
-kill -0 "$once" 2>/dev/null && fail "watch --once did not exit after an event"
-# It has exited: cleanup no longer needs to stop it (and must not signal its pid once reaped).
-unset "pids[$(( ${#pids[@]} - 1 ))]"
-wait "$once" || fail "watch --once failed"
-expect "$(cat "$work/once.log")" "reviewer sent 1 chat message(s)" "watch --once"
-cat "$work/once.log"
-# As the README tells the agent: start it again first, then answer. The agent's own answer
-# doesn't wake it (it would loop), and what the reviewer sends meanwhile does.
+exited "watch --once, with a chat message already waiting,"
+out="$(cat "$work/once.log")"
+echo "$out"
+expect "$out" "local-review: 1 unanswered chat message(s) waiting in " "watch --once"
+expect "$out" ". Run \`local-review chat\`." "watch --once"
+[ "$(printf '%s\n' "$out" | wc -l)" -eq 1 ] || fail "watch --once: one line expected"
+# The agent answers, then starts it again: its answer doesn't wake the new watch, and what the
+# reviewer sends next does.
+local-review chat -m "You're welcome." >/dev/null
 (PATH="$work/path" exec "$work/bin/local-review" watch --once) > "$work/again.log" 2>&1 &
 pids+=($!)
 once=$!
-sleep 0.5
-local-review chat -m "You're welcome." >/dev/null
 sleep 1.5
-kill -0 "$once" 2>/dev/null || { cat "$work/again.log" >&2; fail "watch --once woke on the agent's own answer"; }
+kill -0 "$once" 2>/dev/null || { cat "$work/again.log" >&2; fail "watch --once woke on the chat the agent answered"; }
 post /api/chat '{"body":"One more thing: add a test."}' >/dev/null
-for _ in $(seq 100); do kill -0 "$once" 2>/dev/null || break; sleep 0.1; done
-kill -0 "$once" 2>/dev/null && fail "watch --once, started again, did not exit after an event"
-unset "pids[$(( ${#pids[@]} - 1 ))]"
-wait "$once" || fail "watch --once, started again, failed"
+exited "watch --once, started again, after an event"
 expect "$(cat "$work/again.log")" "reviewer sent 1 chat message(s)" "watch --once, started again"
 cat "$work/again.log"
 
