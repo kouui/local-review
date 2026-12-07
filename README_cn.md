@@ -58,7 +58,7 @@ local-review serve --base main    # 不加 --base 时以 origin/HEAD 为基准
 - **想看的 diff 都有**：分支对比基准（含未提交和未跟踪的文件）、逐个提交、只看未提交的改动、**自上次 review 以来**、和任意提交比较，或一组分支栈（`stack.conf`）。支持并排显示、隐藏空白，文件按代码 / 测试 / 资源 / 项目分组。
 - **评论可以落在单行、多行、整个文件、一段文字或一个 HTML 元素上。** 代码改了，评论跟着走；代码删了，评论标为过期。
 - **和 agent 聊这次改动**，可以引用代码。agent 能给出跟进问题，你一键发送；页面上还能看到当前有没有 agent 在 watch。
-- **快照视图**：浏览工作区或任意提交的文件，带语法高亮；**HTML 渲染预览** 里点选元素或选中文字就能评论。
+- **快照视图**：浏览工作区或任意提交的文件，带语法高亮；**HTML 渲染预览** 里点选元素或选中文字就能评论。勾选 **被忽略的文件**（默认关闭，按仓库记住）后，git 忽略的文件也会以浅色列出，可以查看、评论和编辑；`node_modules` 这类被忽略的文件夹展开时才读取。它们不会出现在 diff 里。
 - **就地编辑**：纯文本编辑器和文件操作（新建、重命名/移动、复制、删除到可恢复的回收站）。编辑、重命名之后评论照样跟着走。
 - **多个 worktree，一个服务器**：在每个 worktree 里运行 `local-review serve`；第一个启动服务器（端口 7400），其余的挂到它上面，在切换器里随时切换。
 - 深色模式（跟随系统）、中英日三种语言的界面（跟随浏览器语言）、快捷键（`r` 刷新，`[` `]` 切换提交，`f` 文件列表，`s` 并排，`c` 聊天）。窗口较窄时（1024px 以上都好用）聊天栏浮在 diff 上面，不挤压 diff；窄于 960px 时文件树也是如此。
@@ -87,6 +87,8 @@ local-review serve --base main    # 不加 --base 时以 origin/HEAD 为基准
 - `<git-dir>/local-review/state.json`：一个 worktree 的评论、review 和聊天（旁边还有 [`archive.json`](docs/schema/archive-v2.schema.json) 和 `trash/`）；
 - `refs/local-review/<review-id>`：每次提交 review 时工作区的快照，用于“自上次 review 以来”（不会动你的 index 和 stash）；
 - `~/.local-review/worktrees.json`（或 `$LOCAL_REVIEW_HOME`）：服务器重启后要重新提供的 worktree 列表。
+
+`.git` 里的内容和看起来含有密钥的文件，无论开关如何、直接输入路径还是经由符号链接，都不会被列出、显示、预览或写入：`.env` 和 `.env.*`（`.example` `.sample` `.template` `.dist` 除外）、`*.key` `*.pem` `*.p12` `*.pfx` `*.ppk` `*.keystore` `*.jks`、`id_rsa*` `id_dsa*` `id_ecdsa*` `id_ed25519*`、`.netrc` `_netrc` `.pypirc` `.git-credentials` `.htpasswd` `credentials.json`。diff 只列出这类文件，不显示内容。
 
 ## 开发
 
