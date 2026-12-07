@@ -31,14 +31,15 @@ Hover a line and click **+** to comment (drag for a range). Comments stay drafts
 Paste this into `CLAUDE.md` (or `AGENTS.md`; any agent that runs shell commands can follow it):
 
 ```markdown
-I review your changes in local-review, and only I resolve threads. Keep `local-review watch`
-running in the background; each line it prints means I'm waiting for you:
+I review your changes in local-review, and only I resolve threads. Run `local-review watch --once`
+in the background, not in the foreground (it would block you until I send something, or hit a timeout).
+When it prints a line and exits, first start it again in the background (so nothing I send is missed), then:
 - a review or a reply: run `local-review list`, make the changes, and answer every comment with
   `local-review reply <id> -m "..."` (add --addressed when you changed the code).
 - a chat message: run `local-review chat` and answer with `local-review chat -m "..."`.
 ```
 
-For Claude Code, also add this hook to `.claude/settings.json`: each prompt you send then carries a reminder of open comments and unanswered chat messages (the command prints nothing when nothing is waiting, or outside a repo).
+With Claude Code you can also add this hook to `.claude/settings.json`, so each prompt you send carries a reminder of what's waiting:
 
 ```json
 {"hooks": {"UserPromptSubmit": [
@@ -49,7 +50,7 @@ For Claude Code, also add this hook to `.claude/settings.json`: each prompt you 
 ## How it works
 
 1. **You** comment in the browser and submit, or ask in the chat. It all goes to a state file in the repo's git directory.
-2. **The agent** hears about it from `local-review watch`, reads it with `local-review list` or `local-review chat`, edits the code, and answers with `local-review reply` or `local-review chat -m`.
+2. **The agent** runs `local-review watch --once` in the background and hears about it when that exits, reads it with `local-review list` or `local-review chat`, edits the code, and answers with `local-review reply` or `local-review chat -m`.
 3. **The page** shows the answers within seconds. You resolve the thread, or reply to send it back to the agent.
 
 ## Features
@@ -71,7 +72,7 @@ For Claude Code, also add this hook to `.claude/settings.json`: each prompt you 
 | Command | What it does |
 |---|---|
 | `local-review serve --base main --no-open` | Serve this worktree's review page (`serve` is the default command) |
-| `local-review watch --once` | Print a line per submitted review, reply or chat message (`--once`: exit after the first) |
+| `local-review watch --once` | Print a line per submitted review, reply or chat message (`--once`: exit after the first; agents run it in the background and start it again) |
 | `local-review list --all --json` | Open comments as Markdown, or JSON ([schema](docs/schema/comments-v2.schema.json)); `--all` adds answered ones |
 | `local-review reply <id> --addressed -m "Fixed"` | Answer a comment; `--addressed`: the code changed; without `-m`, reads stdin |
 | `local-review chat -m "..." --suggest "Add a test"` | Answer the chat (`-m -` reads stdin); without `-m`, print it; `--working`: show you're on it |
