@@ -73,7 +73,7 @@ With Claude Code you can also add this hook to `.claude/settings.json`, so each 
 |---|---|
 | `local-review serve --base main --no-open` | Serve this worktree's review page (`serve` is the default command) |
 | `local-review watch --once` | Print what is waiting, then a line per new review, reply or chat message (`--once`: exit after the first report; agents run it in the background and start it again) |
-| `local-review list --all --json` | Open comments as Markdown, or JSON ([schema](docs/schema/comments-v2.schema.json)); `--all` adds answered ones |
+| `local-review list --all --json` | Open comments as Markdown, or JSON ([schema](docs/schema/comments-v2.schema.json)); `--all` adds answered ones; `--archived`: what `clean` archived |
 | `local-review reply <id> --addressed -m "Fixed"` | Answer a comment; `--addressed`: the code changed; without `-m`, reads stdin |
 | `local-review chat -m "..." --suggest "Add a test"` | Answer the chat (`-m -` reads stdin); without `-m`, print it; `--working`: show you're on it |
 | `local-review status --hook` | Comment counts; with `--hook`, a reminder only when something is waiting |

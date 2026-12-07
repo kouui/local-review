@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/kouui/local-review/docs/schema/archive-v2.schema.json",
   "title": "local-review archive, state format 2",
-  "description": "<git-dir>/local-review/archive.json: what `local-review clean` took out of state.json, oldest first. Each clean appends the threads it archives, then the chat messages it archives in the order they were sent, all with the same archived_at. A thread is a comment as state.json has it (see comments-v2.schema.json) and has no kind; a chat message has kind \"chat\". Archives written before chat was archived hold threads only and are read and appended to as they are; entries archived from a version 1 state are converted to this shape when clean next writes the file.",
+  "description": "<git-dir>/local-review/archive.json: what `local-review clean` took out of state.json, oldest first. `local-review list --archived --json` prints it as it is (version 1 entries converted). Each clean appends the threads it archives, then the chat messages it archives in the order they were sent, all with the same archived_at. A thread is a comment as state.json has it (see comments-v2.schema.json) and has no kind; a chat message has kind \"chat\". Archives written before chat was archived hold threads only and are read and appended to as they are; entries archived from a version 1 state are converted to this shape when clean next writes the file.",
   "type": "array",
   "items": { "oneOf": [{ "$ref": "#/$defs/comment" }, { "$ref": "#/$defs/chat" }] },
   "$defs": {

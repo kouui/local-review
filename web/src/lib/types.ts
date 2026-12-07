@@ -274,3 +274,23 @@ export interface Place {
   /** position: where the text starts in the page's text, in code points (it tells repeats apart). */
   quote?: { exact: string; prefix: string; suffix: string; position: number };
 }
+
+/** An archived thread: a comment as it was when `local-review clean` archived it, placed where it was. */
+export interface ArchivedComment extends Comment {
+  archived_at: string;
+}
+
+/**
+ * What one `local-review clean` archived (see /api/archive): its threads, then its chat in the
+ * order it was sent. Ids are not unique across cleans, nor against the comments and chat now.
+ */
+export interface ArchivedClean {
+  archived_at: string;
+  threads: ArchivedComment[];
+  chat: ChatMessage[];
+}
+
+/** archive.json, read-only: each clean, oldest first. */
+export interface ArchivePayload {
+  cleans: ArchivedClean[];
+}

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end smoke test of the built binary, following the README's commands on the example
-# repo: serve → comment → submit → watch → list → reply → chat → clean → detach.
+# repo: serve → comment → submit → watch → list → reply → chat → clean → list --archived → detach.
 #
 # The binary is built, copied to a directory with nothing else in it, and run with a PATH that
 # has only git (no node: the UI is embedded). The reviewer's side (comments, submit, a chat
@@ -206,8 +206,23 @@ expect "$(local-review status --hook)" "1 unanswered chat message(s)" "status --
 expect "$(local-review list --all)" "## $file · replied ·" "clean keeps unresolved threads"
 out="$(local-review worktrees $portflag)"
 case "$out" in *tipcalc*) echo "$out" >&2; fail "worktree still served after clean" ;; esac
+
+step "local-review list --archived"
+archive="$(cat .git/local-review/archive.json)"
+out="$(local-review list --archived)"
+echo "$out"
+expect "$out" ": 1 thread(s), 5 chat message(s) from 1 clean(s), oldest first" "list --archived"
+expect "$out" "### $line · resolved · src/main/kotlin/tips/TipCalculator.kt:19-22" "list --archived shows the resolved thread"
+expect "$out" "**agent:** So the shares add up to the total; documented in the KDoc." "list --archived shows its replies"
+expect "$out" "### chat · agent · " "list --archived shows the answered chat"
+expect "$out" "Suggested follow-ups: Add a test | Leave it" "list --archived shows the answered chat"
+case "$out" in *"One more thing: add a test."*) echo "$out" >&2; fail "list --archived shows the unanswered chat" ;; esac
+# --json is archive.json as stored; neither form writes it.
+[ "$(local-review list --archived --json)" = "$archive" ] || fail "list --archived --json is not archive.json as stored"
+[ "$(cat .git/local-review/archive.json)" = "$archive" ] || fail "list --archived changed archive.json"
 # A draft (the reviewer's comment not yet submitted) makes clean --all ask for --force.
 local-review serve --no-open --base main $portflag
+expect "$(get /w/tipcalc/api/archive)" "\"body\":\"You're welcome.\"" "/api/archive"
 post /api/comments '{"target":{"path":"build.gradle.kts"},"selector":{"type":"file"},"body":"Still a draft"}' >/dev/null
 if out="$(local-review clean --all $portflag 2>&1)"; then echo "$out" >&2; fail "clean --all discarded a draft without --force"; fi
 echo "$out"
@@ -216,6 +231,7 @@ expect "$out" "1 unanswered chat message(s)" "clean --all with a chat message wa
 local-review clean --all --force $portflag
 expect "$(local-review list --all)" "No open review comments." "clean --all --force discards the rest"
 expect "$(local-review chat)" "The chat is empty." "clean --all --force empties the chat"
+expect "$(local-review list --archived)" ": 3 thread(s), 6 chat message(s) from 2 clean(s)" "list --archived after clean --all --force"
 
 step "local-review detach"
 local-review serve --no-open --base main $portflag

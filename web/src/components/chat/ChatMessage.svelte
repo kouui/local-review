@@ -1,4 +1,6 @@
 <script lang="ts">
+  // One chat message. An archived one (archived: in the archived view) is history: its reference
+  // is plain text and it offers no follow-ups and no actions.
   import { t, when } from '../../lib/i18n/index.svelte';
   import { langFor } from '../../lib/highlight';
   import { mdInline } from '../../lib/markdown';
@@ -9,12 +11,13 @@
   import Markdown from '../common/Markdown.svelte';
   import Loc from '../common/Loc.svelte';
 
-  let { m, last, onsuggest }: { m: ChatMessage; last: boolean; onsuggest: (text: string) => void } = $props();
+  let { m, last = false, onsuggest = () => {}, archived = false }:
+    { m: ChatMessage; last?: boolean; onsuggest?: (text: string) => void; archived?: boolean } = $props();
   const app = useApp();
   const { review, diff, ui } = app;
   const mine = $derived(m.author === 'reviewer');
   const r = $derived(m.ref ?? null);
-  const suggestions = $derived(!mine && last && !review.chatWorking ? (m.suggestions ?? []) : []);
+  const suggestions = $derived(!archived && !mine && last && !review.chatWorking ? (m.suggestions ?? []) : []);
 
   async function toComment() {
     if (!r) return;
@@ -30,13 +33,15 @@
 <div class="cmsg" class:mine class:agent={!mine} data-testid="chat-msg">
   <div class="meta-line"><span class="who">{#if mine}{t('you')}{:else}<span data-content>{m.author}</span>{/if}</span><span class="when">{when(m.at)}</span></div>
   <div class="bubble">
-    {#if r}
+    {#if r && archived}
+      <span class="ref-chip static">@<span><Loc loc={r} branch={r.branch && r.branch !== diff.reviewBranch ? r.branch : null} /></span></span>
+    {:else if r}
       <button class="ref-chip" class:outdated={r.outdated} onclick={() => jumpToRef(app, r)}
               title={r.outdated ? t('chat.refChanged') : r.target?.side ? t('chat.refShow') : t('chat.refShowSnapshot')}>@<span><Loc loc={r} branch={r.branch && r.branch !== diff.reviewBranch ? r.branch : null} /></span></button>
     {/if}
     <Markdown text={m.body} lang={r ? langFor(pathOf(r)) : null} />
   </div>
-  {#if mine && r && !r.outdated}
+  {#if !archived && mine && r && !r.outdated}
     <div class="acts"><button class="link" onclick={toComment} title={t('chat.toCommentTitle')} data-act="chat-to-comment">{t('chat.toComment')}</button></div>
   {/if}
   {#if suggestions.length}
@@ -64,6 +69,7 @@
               background: var(--bg); margin-bottom: 4px; cursor: pointer; font-weight: 400; }
   .ref-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
   .ref-chip.outdated { color: var(--warn); }
+  .ref-chip.static { cursor: default; }
   .suggestions { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
   .suggestions button { text-align: left; font-weight: 400; padding: 6px 10px; border-radius: 8px; background: var(--bg);
                         display: flex; gap: 8px; align-items: flex-start; line-height: 1.45; }

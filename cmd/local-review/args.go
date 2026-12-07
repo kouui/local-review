@@ -56,6 +56,7 @@ var commands = []command{
 		{long: "--all", kind: flagOpt, help: "include replied/addressed/resolved"},
 		{long: "--json", kind: flagOpt},
 		{long: "--branch", kind: strOpt, metavar: "BRANCH", help: "only comments left on this stack branch"},
+		{long: "--archived", kind: flagOpt, help: "print the threads and chat that clean archived (read-only)"},
 	}},
 	{name: "reply", help: "reply to a comment as the agent", positionals: []string{"id"}, opts: []opt{
 		{long: "--message", short: "-m", kind: strOpt, metavar: "MESSAGE", help: "reply text (default: read stdin)"},

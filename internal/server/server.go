@@ -178,6 +178,8 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request) {
 		}
 	case p == "/api/comments":
 		v, err = comments(app)
+	case p == "/api/archive":
+		v, err = archive(app)
 	case p == "/api/tree":
 		v, err = app.Repo.SnapshotTree(q["rev"])
 	case p == "/api/file":
@@ -327,6 +329,20 @@ func comments(app *hub.App) (any, error) {
 		return nil
 	})
 	return out, err
+}
+
+// archiveResponse is archive.json for the UI's archived view: what each clean archived, oldest
+// first (see review.ReadArchive). Read-only: nothing in the API changes the archive.
+type archiveResponse struct {
+	Cleans []*review.ArchivedClean `json:"cleans"`
+}
+
+func archive(app *hub.App) (any, error) {
+	a, err := app.Repo.ReadArchive()
+	if err != nil {
+		return nil, err
+	}
+	return archiveResponse{Cleans: a.Cleans}, nil
 }
 
 func (s *Server) post(w http.ResponseWriter, r *http.Request) {

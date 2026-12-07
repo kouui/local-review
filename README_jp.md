@@ -73,7 +73,7 @@ Claude Code では次のフックを `.claude/settings.json` に追加するこ�
 |---|---|
 | `local-review serve --base main --no-open` | このワークツリーのレビューページを提供（`serve` がデフォルトのコマンド） |
 | `local-review watch --once` | 待っているものを出力し、その後はレビューの送信、返信、チャットメッセージごとに 1 行出力（`--once`: 最初の報告で終了。エージェントはバックグラウンドで実行し、対応したら起動し直す） |
-| `local-review list --all --json` | 未対応のコメントを Markdown か JSON（[schema](docs/schema/comments-v2.schema.json)）で出力。`--all` で返信済みも含める |
+| `local-review list --all --json` | 未対応のコメントを Markdown か JSON（[schema](docs/schema/comments-v2.schema.json)）で出力。`--all` で返信済みも含める。`--archived`: アーカイブ済み |
 | `local-review reply <id> --addressed -m "Fixed"` | コメントに返信。`--addressed`: コードを変更した。`-m` がなければ標準入力から読む |
 | `local-review chat -m "..." --suggest "Add a test"` | チャットに回答（`-m -` で標準入力から）。`-m` がなければチャットを表示。`--working`: 作業中であることを示す |
 | `local-review status --hook` | コメントの件数。`--hook` を付けると、待っているものがあるときだけリマインダーを出力 |
@@ -82,7 +82,7 @@ Claude Code では次のフックを `.claude/settings.json` に追加するこ�
 
 ## コードはローカルから出ません
 
-サーバーは 127.0.0.1 だけで待ち受け、外部への通信は一切行いません。コミットも push もしません:
+サーバーは 127.0.0.1 だけで待ち受け、外部への通信は行いません。コミットも push もしません:
 
 - `<git-dir>/local-review/state.json`: ワークツリーのコメント、レビュー、チャット（同じ場所に [`archive.json`](docs/schema/archive-v2.schema.json) と `trash/`）。
 - `refs/local-review/<review-id>`: レビューを送信した時点の作業ツリーのスナップショット。「前回のレビュー以降」の表示に使います（index や stash には触れません）。

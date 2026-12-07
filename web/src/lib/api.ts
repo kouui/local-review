@@ -1,7 +1,7 @@
 // The server's HTTP API. The page is served at /w/<id>/ and each worktree's API sits under that
 // prefix; POSTs carry X-Local-Review: 1 (the server refuses them otherwise).
 import type {
-  Anchors, ChatMessage, Comment, CommentsPayload, Commit, DiffView, FileContent, Meta, ReviewRecord, Revs, TrashItem, Tree,
+  Anchors, ArchivePayload, ChatMessage, Comment, CommentsPayload, Commit, DiffView, FileContent, Meta, ReviewRecord, Revs, TrashItem, Tree,
   Version, Worktree,
 } from './types';
 
@@ -47,6 +47,8 @@ export const api = {
   diff: (params: Record<string, string | undefined>) => call<DiffView>(`/api/diff?${qs(params)}`),
   commits: (base: string) => call<{ commits: Commit[] }>(`/api/commits?${qs({ base })}`),
   comments: () => call<CommentsPayload>('/api/comments'),
+  /** archive.json: what each `local-review clean` archived, read-only. */
+  archive: () => call<ArchivePayload>('/api/archive'),
   version: (params: { tree?: string; path?: string } = {}) => {
     const q = qs(params);
     return call<Version>(`/api/version${q ? `?${q}` : ''}`);
