@@ -22,6 +22,8 @@ export const ja: Dict = {
   'header.chatTitle': 'エージェントとチャット (c)',
   'header.submit': 'レビューを送信',
   'header.submitN': 'レビューを送信（{n}）',
+  'header.submitShort': '送信',
+  'header.submitShortN': '送信（{n}）',
   'counts.drafts': '下書き {n} 件',
   'counts.open': '未対応 {n} 件',
   'counts.waiting': '確認待ち {n} 件',
