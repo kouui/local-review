@@ -1,7 +1,8 @@
 <script lang="ts">
   // Lines changed on the page; with more than one kind showing, a per-kind breakdown pops up on
   // hover or focus, so the header stays one line. Short of room, the number of files goes (it
-  // stays in the tooltip and the breakdown).
+  // stays in the tooltip and the breakdown, and in the name screen readers hear, which has it in
+  // any layout: with a breakdown there is no tooltip, and the breakdown has only each kind's).
   import { t } from '../../lib/i18n/index.svelte';
   import { KIND_ORDER, kindOf, sumLines } from '../../lib/kinds';
   import { useApp } from '../../lib/state/app.svelte';
@@ -11,11 +12,12 @@
   const files = $derived(diff.shownFiles);
   const byKind = $derived(KIND_ORDER.map((k) => ({ k, fs: files.filter((f) => kindOf(f) === k) })).filter((x) => x.fs.length));
   const split = $derived(byKind.length > 1);
+  const label = $derived(`${t('nFiles', { n: files.length })} · ${t('totals.title')}`);
 </script>
 
 {#if files.length}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <span class="totals" class:has-kinds={split} tabindex="0" title={split ? undefined : `${t('nFiles', { n: files.length })} · ${t('totals.title')}`}
+  <span class="totals" class:has-kinds={split} tabindex="0" role="group" aria-label={label} title={split ? undefined : label}
         data-testid="totals">
     <span class="total"><span class="nfiles">{t('nFiles', { n: files.length })}</span><LineCounts {...sumLines(files)} /></span>
     {#if split}

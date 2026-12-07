@@ -265,3 +265,27 @@ test('a file picked in the sidebar starts below the header, also when the header
   }
   expect(problems).toEqual([]);
 });
+
+// Short of room the number of files goes from the totals; with more than one kind of file there
+// is no tooltip either, but screen readers still hear it: it names the totals.
+test('the totals keep the number of files in their name when the header is compact', async ({ page }) => {
+  await open(page);
+  await setMode(page, 'branch');
+  const totals = page.getByTestId('totals');
+  await expect(totals).toHaveClass(/\bhas-kinds\b/);
+  const nfiles = (await totals.locator('.nfiles').textContent())!;
+  expect(nfiles).toMatch(/^\d+ 个文件$/);
+  try {
+    let width = 1400;
+    for (; width >= 400; width -= 20) {
+      await page.setViewportSize({ width, height: 900 });
+      await frame(page);
+      if (await page.locator('header[data-compact]').count()) break;
+    }
+    expect(width).toBeGreaterThanOrEqual(400);
+    await expect(totals.locator('.nfiles')).toBeHidden();
+    await expect(page.getByRole('group', { name: `${nfiles} · 此视图中改动的总行数` })).toBeVisible();
+  } finally {
+    await page.setViewportSize({ width: 1400, height: 900 });
+  }
+});
