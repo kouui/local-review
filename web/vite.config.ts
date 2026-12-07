@@ -21,6 +21,11 @@ export default defineConfig({
       input: { index: 'index.html', annotate: 'src/preview/annotate.ts' },
       output: {
         entryFileNames: (chunk) => (chunk.name === 'annotate' ? 'assets/annotate.js' : 'assets/app.js'),
+        // The annotation script runs as a page's own script does: what its modules declare stays
+        // in a function of its own, out of the page's global scope (where a page's `const x` would
+        // clash with one of ours). Its modules are all in it: it imports nothing.
+        banner: (chunk) => (chunk.name === 'annotate' ? '(()=>{' : ''),
+        footer: (chunk) => (chunk.name === 'annotate' ? '})();' : ''),
         chunkFileNames: 'assets/[name].js',
         assetFileNames: 'assets/[name][extname]',
       },

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -54,4 +55,18 @@ func TestAssetsAreWebDist(t *testing.T) {
 		}
 	}
 	t.Logf("%d files in web/dist", n)
+}
+
+// The annotation script of the HTML preview runs in the page as one of its scripts: all it declares
+// stays in a function of its own (web/vite.config.ts wraps it), so that it adds nothing to the
+// page's global scope, where a page's own `const x` would clash with one of its names.
+func TestAnnotateScriptKeepsToItself(t *testing.T) {
+	js, err := fs.ReadFile(Assets, "assets/annotate.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(bytes.TrimSpace(js))
+	if !strings.HasPrefix(s, "(()=>{") || !strings.HasSuffix(s, "})();") {
+		t.Fatalf("annotate.js is not one function called at once: %.40s ... %s", s, s[max(0, len(s)-40):])
+	}
 }
