@@ -197,6 +197,32 @@ func TestListArchivedRefusesAMalformedArchive(t *testing.T) {
 		`[{"kind": "chat", "id": "m1", "author": "reviewer", "body": "q", "at": "", "archived_at": "a",
 		   "ref": {"target": {"path": "a.md", "rev": "worktree", "side": null}, "selector": {"type": "text-quote"}}}]`,
 		`[{"kind": "chat", "id": 5, "archived_at": "a"}]`,
+		// Members missing or null that Unmarshal would read as zero values.
+		`[{}]`,
+		`[{"archived_at": "2026-01-02T00:00:00+00:00"}]`,
+		`[{` + thread + `, "target": null}]`,
+		`[{` + strings.Replace(thread, `"replies": []`, `"replies": null`, 1) + `, "target": null, "selector": null}]`,
+		`[{` + strings.Replace(thread, `"head": "h"`, `"head": null`, 1) + `, "target": null, "selector": null}]`,
+		`[{` + strings.Replace(thread, `"replies": []`, `"replies": [{"author": "agent", "body": "ok"}]`, 1) + `, "target": null, "selector": null}]`,
+		`[{` + thread + `, "target": {"path": "Foo.kt", "rev": "worktree", "side": null}, "selector": null}]`,
+		`[{` + thread + `, "target": null, "selector": {"type": "file"}}]`,
+		`[{` + thread + `, "target": {"path": "Foo.kt", "rev": "worktree"}, "selector": {"type": "file"}}]`,
+		`[{` + thread + `, "target": {"path": "Foo.kt", "rev": "worktree", "side": null}, "selector": {"type": "lines", "line": 6}}]`,
+		`[{` + thread + `, "target": {"path": "Foo.kt", "rev": "worktree", "side": null},
+		   "selector": {"type": "lines", "line": 6, "line_text": "x", "before": null, "after": []}}]`,
+		`[{` + thread + `, "target": {"path": "Foo.kt", "rev": "worktree", "side": null}, "selector": {"type": "word"}}]`,
+		`[{` + thread + `, "target": {"path": "Foo.kt", "rev": "worktree", "side": null}, "selector": {"type": null}}]`,
+		`[{` + thread + `, "target": {"path": "Foo.kt", "rev": "worktree", "side": null}, "selector": {"type": "lines", "line": 6,
+		   "line_text": "x", "before": "fun b() {", "after": []}}]`,
+		// A version 1 entry is converted, then held to the same: its anchor without before and after.
+		`[{"id": "c1", "status": "resolved", "review_id": null, "created_at": "", "author": "reviewer", "body": "x",
+		   "replies": [], "file": "Foo.kt", "side": "new", "anchor": {"line": 6}, "head": "h", "archived_at": "a"}]`,
+		`[{"kind": "chat", "archived_at": "a"}]`,
+		`[{"kind": "chat", "id": "m1", "author": "reviewer", "body": null, "at": "", "archived_at": "a"}]`,
+		`[{"kind": "chat", "id": "m1", "author": "agent", "body": "a", "at": "", "archived_at": "a", "suggestions": null}]`,
+		`[{"kind": "chat", "id": "m1", "author": "reviewer", "body": "q", "at": "", "archived_at": "a", "ref": {"target": null}}]`,
+		`[{"kind": "chat", "id": "m1", "author": "reviewer", "body": "q", "at": "", "archived_at": "a",
+		   "ref": {"target": {"path": "Foo.kt", "rev": "worktree", "side": null}, "selector": {"type": "lines", "line": 2}}}]`,
 	} {
 		os.WriteFile(f.repo.Store.ArchivePath(), []byte(bad), 0o666)
 		for _, asJSON := range []bool{false, true} {

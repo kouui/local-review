@@ -81,25 +81,22 @@ func (r *Repo) ReadArchive() (*Archive, error) {
 			}
 			a.Entries[i] = out
 			thread = &Comment{}
-			if err := json.Unmarshal(out, thread); err != nil {
+			if err := checkThread(out); err != nil {
 				return fail(fmt.Errorf("entry %d: %v", i+1, err))
 			}
-			if thread.Replies == nil {
-				thread.Replies = []Reply{}
-			}
-			if err := checkLocation(&thread.Location); err != nil {
+			if err := json.Unmarshal(out, thread); err != nil {
 				return fail(fmt.Errorf("entry %d: %v", i+1, err))
 			}
 			thread.Annotation = archivedAnnotation(&thread.Location)
 		case *head.Kind == "chat":
 			msg = &ChatMessage{}
+			if err := checkChat(raw); err != nil {
+				return fail(fmt.Errorf("entry %d: %v", i+1, err))
+			}
 			if err := json.Unmarshal(raw, msg); err != nil {
 				return fail(fmt.Errorf("entry %d: %v", i+1, err))
 			}
 			if ref := msg.Ref.Value; ref != nil {
-				if err := checkLocation(&ref.Location); err != nil {
-					return fail(fmt.Errorf("entry %d: %v", i+1, err))
-				}
 				ref.Annotation = archivedAnnotation(&ref.Location)
 			}
 		default:
@@ -120,19 +117,104 @@ func (r *Repo) ReadArchive() (*Archive, error) {
 	return a, nil
 }
 
-// checkLocation refuses a selector that lacks what its type needs (a hand-edited archive, say),
-// which describe and excerpt would otherwise trip over.
-func checkLocation(loc *Location) error {
-	if loc.Type() == "" {
-		return nil
+// checkThread and checkChat refuse an entry (a thread as version 2) that lacks a member
+// docs/schema/archive-v2.schema.json requires, or has null where it allows none: json.Unmarshal
+// would read either as a zero value, which list and the archived view then trip over (a lines
+// selector without its before and after, say). Members of the wrong type Unmarshal refuses.
+func checkThread(raw json.RawMessage) error {
+	m, err := object(raw, "", "id", "status", "review_id?", "created_at", "author", "body", "replies", "target?",
+		"selector?", "head", "archived_at")
+	if err != nil {
+		return err
 	}
-	s := loc.Selector
-	if (s.Type == anchor.TypeLines && s.Anchor == nil) || (s.Type == anchor.TypeTextQuote && s.Quote == nil) ||
-		(s.Type == anchor.TypeHTMLElement && s.Element == nil) {
-		return fmt.Errorf("its %s selector is incomplete", s.Type)
+	var replies []json.RawMessage
+	if err := json.Unmarshal(m["replies"], &replies); err != nil {
+		return errors.New("its replies are not a list")
+	}
+	for _, r := range replies {
+		if _, err := object(r, "reply", "author", "body", "at"); err != nil {
+			return err
+		}
+	}
+	return checkPlace(m)
+}
+
+func checkChat(raw json.RawMessage) error {
+	m, err := object(raw, "", "kind", "id", "author", "body", "at", "archived_at")
+	if err != nil {
+		return err
+	}
+	if v, ok := m["suggestions"]; ok && isNull(v) {
+		return errors.New("its suggestions are null")
+	}
+	if v, ok := m["ref"]; ok && !isNull(v) {
+		ref, err := object(v, "ref", "target?", "selector?")
+		if err != nil {
+			return err
+		}
+		return checkPlace(ref)
 	}
 	return nil
 }
+
+// checkPlace checks a thread's or ref's target and selector: both null (general), or a target
+// and a selector with the members its type needs.
+func checkPlace(m map[string]json.RawMessage) error {
+	if isNull(m["target"]) != isNull(m["selector"]) {
+		return errors.New("it has a target without a selector, or a selector without a target")
+	}
+	if isNull(m["target"]) {
+		return nil
+	}
+	if _, err := object(m["target"], "target", "path", "rev", "side?"); err != nil {
+		return err
+	}
+	sel, err := object(m["selector"], "selector", "type")
+	if err != nil {
+		return err
+	}
+	var typ string
+	if json.Unmarshal(sel["type"], &typ) != nil {
+		return errors.New("its selector's type is not a string")
+	}
+	need, ok := map[string][]string{
+		anchor.TypeLines:       {"line", "line_text", "before", "after"},
+		anchor.TypeTextQuote:   {"exact", "prefix", "suffix", "position"},
+		anchor.TypeHTMLElement: {"css", "tag", "text"},
+		anchor.TypeFile:        {},
+	}[typ]
+	if !ok {
+		return fmt.Errorf("its selector is of a type this local-review doesn't know (%q)", typ)
+	}
+	_, err = object(m["selector"], typ+" selector", need...)
+	return err
+}
+
+// object decodes raw as a JSON object that has each of members, none of them null unless its
+// name ends in "?". what names the object in errors ("" for the entry itself).
+func object(raw json.RawMessage, what string, members ...string) (map[string]json.RawMessage, error) {
+	it, its := "it", "its "
+	if what != "" {
+		it, its = "its "+what, "its "+what+"'s "
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil || m == nil {
+		return nil, fmt.Errorf("%s is not an object", it)
+	}
+	for _, k := range members {
+		name, nullable := strings.CutSuffix(k, "?")
+		v, ok := m[name]
+		if !ok {
+			return nil, fmt.Errorf("%s%s is missing", its, name)
+		}
+		if !nullable && isNull(v) {
+			return nil, fmt.Errorf("%s%s is null", its, name)
+		}
+	}
+	return m, nil
+}
+
+func isNull(v json.RawMessage) bool { return string(bytes.TrimSpace(v)) == "null" }
 
 // archivedAnnotation is where an archived location was when it was made: archived threads are
 // history, not anchored to the files as they are now.

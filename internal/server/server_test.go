@@ -426,10 +426,19 @@ func TestArchive(t *testing.T) {
 		t.Fatal("the archive changed")
 	}
 
-	// A malformed archive is an error the page can show, and the server goes on serving.
-	os.WriteFile(e.repo.Store.ArchivePath(), []byte(`[{"kind": "chat", "id": 5}]`), 0o666)
-	if code, v := e.get("/api/archive"); code != 400 || !strings.Contains(v["error"].(string), "archive.json") {
-		t.Fatalf("malformed archive: %d %v", code, v)
+	// A malformed archive is an error the page can show, and the server goes on serving: one with
+	// a member of the wrong type, missing or null, or a selector without what its type needs.
+	for _, bad := range []string{`[{"kind": "chat", "id": 5}]`, `[{}]`, `[{"kind": "chat", "archived_at": "a"}]`,
+		strings.Replace(string(before), `"before": [`, `"before": null, "x": [`, 1),
+		strings.Replace(string(before), `"line_text"`, `"x"`, 1),
+	} {
+		if bad == string(before) {
+			t.Fatal("the archive has no lines selector to break")
+		}
+		os.WriteFile(e.repo.Store.ArchivePath(), []byte(bad), 0o666)
+		if code, v := e.get("/api/archive"); code != 400 || !strings.Contains(v["error"].(string), "archive.json") {
+			t.Fatalf("malformed archive %s: %d %v", bad, code, v)
+		}
 	}
 	if code, _ := e.get("/api/comments"); code != 200 {
 		t.Fatalf("comments after a malformed archive: %d", code)
