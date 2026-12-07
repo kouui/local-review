@@ -242,9 +242,9 @@ for (const lang of LANGS) {
   });
 }
 
-// Picking a file in the sidebar puts its section just below the header, however many rows the
-// header takes: none of the section is behind it, so its sticky file header doesn't slide down
-// over the first rows of the diff.
+// Picking a file in the sidebar (opened with ☰ over the content in a narrow window) puts its section
+// just below the header, however many rows the header takes: none of the section is behind it, so
+// its sticky file header doesn't slide down over the first rows of the diff.
 test('a file picked in the sidebar starts below the header, also when the header wraps', async ({ page }) => {
   await open(page);
   await setMode(page, 'branch');
@@ -254,6 +254,7 @@ test('a file picked in the sidebar starts below the header, also when the header
     await frame(page);
     for (const path of [SPLIT, TEST]) {
       await page.evaluate(() => window.scrollTo(0, 0));
+      if (!(await page.getByTestId('files').isVisible())) await page.locator('header .files-toggle').click();
       await page.locator(`aside [data-path="${path}"]`).click();
       await frame(page);
       const at = await file(page, path).evaluate((sec) => ({

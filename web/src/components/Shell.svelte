@@ -84,7 +84,12 @@
     if (e.key === 'r') refresh();
     else if (e.key === '[') diff.stepCommit(-1);
     else if (e.key === ']') diff.stepCommit(1);
-    else if (e.key === 'f') ui.toggleFiles();
+    else if (e.key === 'f') {
+      // Closed from inside, the tree gives the focus to ☰, as the chat does to its button below.
+      const inFiles = !!target.closest('aside');
+      ui.toggleFiles();
+      if (inFiles && !ui.filesOpen) focusToggle('files');
+    }
     else if (e.key === 's') ui.setSideBySide(!ui.sideBySide);
     else if (e.key === 'c') {
       e.preventDefault();
@@ -100,10 +105,11 @@
 
 <Header {refresh} onsubmit={() => (submitOpen = true)} />
 <Banner {refresh} />
-<div class="layout" class:no-files={!ui.filesShown} style:--files-w={ui.filesWidth ? `${ui.filesWidth}px` : null}>
-  {#if ui.filesShown}
-    <Sidebar />
-    <Resizer />
+<!-- In a narrow window (ui.narrow) the file tree opens over the content, taking no room of its own. -->
+<div class="layout" class:no-files={!ui.filesShown || ui.narrow} style:--files-w={ui.filesWidth ? `${ui.filesWidth}px` : null}>
+  {#if ui.filesOpen}
+    <Sidebar overlay={ui.narrow} />
+    {#if !ui.narrow}<Resizer />{/if}
   {/if}
   <!-- The diff (or snapshot) and the chat. The chat sits beside the diff only where that leaves the
        diff enough room, which ChatPanel asks of this box's width (a container query): it is the
