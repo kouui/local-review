@@ -7,6 +7,7 @@ import (
 
 	"github.com/kouui/local-review/internal/anchor"
 	"github.com/kouui/local-review/internal/textutil"
+	"github.com/kouui/local-review/internal/workspace"
 )
 
 func strp(s string) *string { return &s }
@@ -14,8 +15,13 @@ func strp(s string) *string { return &s }
 // fileContent is a file's content where a location's target looks: at a commit (rev, a full
 // sha), or with rev Worktree the live content of branch: the working tree when that branch is
 // checked out (so uncommitted edits count), otherwise the branch's committed content. It is nil
-// when the file doesn't exist there.
+// when the file doesn't exist there, and for what is never read (in .git, secret-looking; see
+// workspace/visible.go). Whether git ignores it doesn't matter: a comment made while ignored files
+// were shown stays in place, and in the agent's list, when they are not.
 func (r *Repo) fileContent(branch, rev, path string) *anchor.Content {
+	if workspace.Denied(path) != nil {
+		return nil
+	}
 	var text string
 	var ok bool
 	switch {
@@ -33,8 +39,12 @@ func (r *Repo) fileContent(branch, rev, path string) *anchor.Content {
 	return anchor.NewContent(text)
 }
 
-// fileExists reports whether a file is there, without reading it (it may be big or binary).
+// fileExists reports whether a file is there, without reading it (it may be big or binary). What
+// is never read is never there (see fileContent).
 func (r *Repo) fileExists(branch, rev, path string) bool {
+	if workspace.Denied(path) != nil {
+		return false
+	}
 	switch {
 	case rev != Worktree:
 		_, _, ok, err := r.Git.RevFile(rev, path, 0)
@@ -61,6 +71,9 @@ func (r *Repo) locationFrom(data Data, branch string) (Location, error) {
 	path, ok := data["file"].(string)
 	if !ok {
 		return Location{}, errors.New("file must be a string")
+	}
+	if err := workspace.Denied(path); err != nil {
+		return Location{}, err
 	}
 	line, err := PyInt(data["line"])
 	if err != nil {
@@ -154,6 +167,9 @@ func (r *Repo) locationV2(data Data, branch string) (Location, error) {
 		return Location{}, errors.New("target.path must be a string")
 	}
 	if err := cleanPath(path); err != nil {
+		return Location{}, err
+	}
+	if err := workspace.Denied(path); err != nil {
 		return Location{}, err
 	}
 	t := &Target{Path: path, Rev: Worktree}
@@ -530,13 +546,36 @@ func (cc *contentCache) has(branch, rev, path string) bool {
 	return ok
 }
 
+// redact leaves out what a location keeps of its file's text (a line's text and context, a
+// quote, an element's text) when the file is never shown (in .git, secret-looking; see
+// workspace/visible.go): a comment made on one before it was refused keeps where it was, but
+// shows none of its lines. For output only: a state redacted is never saved.
+func (l *Location) redact() {
+	if l.Type() == "" || workspace.Denied(l.Target.Path) == nil {
+		return
+	}
+	s := &anchor.Selector{Type: l.Selector.Type}
+	if a := l.Selector.Anchor; a != nil {
+		s.Anchor = &anchor.Anchor{Line: a.Line, Before: []string{}, After: []string{}, Span: a.Span}
+	}
+	if q := l.Selector.Quote; q != nil {
+		s.Quote = &anchor.Quote{Position: q.Position}
+	}
+	if e := l.Selector.Element; e != nil {
+		s.Element = &anchor.Element{CSS: e.CSS, Tag: e.Tag}
+	}
+	l.Selector = s
+}
+
 // annotate works out where each location is now in its own target (current_line, current_start)
 // and whether it is gone (outdated): a range follows its last line, a quote its text; a file is
-// there while the file exists. Locations on a fixed revision stay where they were made.
+// there while the file exists. Locations on a fixed revision stay where they were made. What a
+// location keeps of a file that is never shown is left out (see redact).
 func (r *Repo) annotate(items []anchored) {
 	cache := &contentCache{r: r, files: map[[3]string]*anchor.Content{}, exists: map[[3]string]bool{}}
 	for _, it := range items {
 		loc := it.location()
+		loc.redact()
 		if loc.Type() == "" {
 			it.annotate(&Annotation{})
 			continue

@@ -217,8 +217,10 @@ func object(raw json.RawMessage, what string, members ...string) (map[string]jso
 func isNull(v json.RawMessage) bool { return string(bytes.TrimSpace(v)) == "null" }
 
 // archivedAnnotation is where an archived location was when it was made: archived threads are
-// history, not anchored to the files as they are now.
+// history, not anchored to the files as they are now. Like annotate, it leaves out what the
+// location keeps of a file that is never shown (see redact).
 func archivedAnnotation(loc *Location) *Annotation {
+	loc.redact()
 	ann := &Annotation{}
 	if loc.Type() == anchor.TypeLines && loc.Selector.Anchor != nil {
 		a := loc.Selector.Anchor

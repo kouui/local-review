@@ -328,3 +328,32 @@ func (r *Repo) IgnoredOf(paths []string) (map[string]bool, error) {
 	}
 	return out, nil
 }
+
+// IgnoredEntries lists what git ignores in the working tree (git status --ignored=matching): each
+// ignored file, and each folder an ignore rule matches as a whole, once and without what is in
+// it, so a folder like node_modules costs one entry. Both are sorted, folders without their
+// trailing slash.
+func (r *Repo) IgnoredEntries() (files, dirs []string, err error) {
+	// No optional locks: status would otherwise refresh the index, and its lock could make a git
+	// command run meanwhile (by the agent) fail.
+	out, err := r.runBytes("--no-optional-locks", "status", "--porcelain=v1", "-z", "--ignored=matching", "--untracked-files=all",
+		"--no-renames", "--ignore-submodules=all")
+	if err != nil {
+		return nil, nil, err
+	}
+	files, dirs = []string{}, []string{}
+	for _, entry := range splitZ(out) {
+		name, ok := strings.CutPrefix(entry, "!! ")
+		if !ok {
+			continue
+		}
+		if d, ok := strings.CutSuffix(name, "/"); ok {
+			dirs = append(dirs, d)
+		} else {
+			files = append(files, name)
+		}
+	}
+	sort.Strings(files)
+	sort.Strings(dirs)
+	return files, dirs, nil
+}

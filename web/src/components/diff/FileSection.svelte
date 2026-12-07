@@ -32,7 +32,7 @@
     <span class="adds">+{f.additions}</span><span class="dels">−{f.deletions}</span>
     <button class="link" onclick={() => diff.toggleWs(f)} disabled={u.busy} title={t('file.wsTitle')} data-act="toggle-ws">
       {u.busy ? t('loading') : diff.ignoresWs(f) ? t('file.showWs') : t('file.hideWs')}</button>
-    {#if f.new_path}
+    {#if f.new_path && !f.secret}
       <button class="link" onclick={() => openFileForm(app, f)} data-act="file-comment">{t('file.comment')}</button>
     {/if}
     <label class="hint viewed"><input type="checkbox" checked={diff.isViewed(f)} onchange={(e) => diff.setViewed(f, e.currentTarget.checked)}
@@ -46,7 +46,9 @@
           {#each fileForms as form (form)}<CommentForm fileKey={f.path} {form} />{/each}
         </div>
       {/if}
-      {#if f.binary}
+      {#if f.secret}
+        <div class="note" data-testid="secret-note">{t('file.secret')}</div>
+      {:else if f.binary}
         <div class="note">{t('file.binary')}</div>
       {:else if !f.hunks.length}
         <div class="note">{f.wsOnly ? t('file.wsOnly') : f.status === 'renamed' ? t('file.renamedOnly') : t('file.noChanges')}</div>

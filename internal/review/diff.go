@@ -11,6 +11,7 @@ import (
 
 	"github.com/kouui/local-review/internal/git"
 	"github.com/kouui/local-review/internal/textutil"
+	"github.com/kouui/local-review/internal/workspace"
 )
 
 // Phase is one branch of a stacked-PR series; its parent is the branch below it.
@@ -340,6 +341,14 @@ func (r *Repo) ComputeDiff(o DiffOptions) (*DiffView, error) {
 		}
 		f.Kind = kind(p)
 		f.Test = f.Kind == "tests"
+		// A secret-looking file is never shown (see workspace/visible.go), but a change to one
+		// must not slip past the review unseen: it is listed, with its line counts, without its
+		// lines.
+		for _, q := range []*string{f.OldPath, f.NewPath} {
+			if q != nil && workspace.Secret(*q) {
+				f.Secret, f.Hunks = true, []*git.Hunk{}
+			}
+		}
 	}
 	view := &DiffView{Mode: o.Mode, Base: o.Base, OldRev: old, NewTree: tree, NewRev: newRev, Label: label, Commits: commits, Files: files}
 	if o.Mode == "stack" && o.Branch != "" {

@@ -8,7 +8,7 @@
   import { basePath } from '../../lib/api';
   import { useApp } from '../../lib/state/app.svelte';
   import type { CommentForm as Form } from '../../lib/state/ui.svelte';
-  import type { AnchorAt, Comment, FileContent, Place } from '../../lib/types';
+  import { WORKTREE, type AnchorAt, type Comment, type FileContent, type Place } from '../../lib/types';
   import type { FromPage, Mark, Pick, PickMode, ToPage } from '../../preview/protocol';
   import Thread from '../comments/Thread.svelte';
   import CommentForm from '../comments/CommentForm.svelte';
@@ -34,7 +34,9 @@
   /** Where the file's directory is served: relative paths in the page stay under it. */
   /** Pages with their scripts and without are served on different origins (see internal/preview). */
   const origin = $derived(snap.pageJS ? meta.preview : meta.preview_nojs);
-  const root = $derived(snap.previewRev && origin ? `${origin}/${worktree}/${snap.previewRev}/${snap.pageJS ? 'js' : 'nojs'}/` : '');
+  /** The working tree is served with the files git ignores only while they are shown. */
+  const rev = $derived(snap.previewRev === WORKTREE && snap.showIgnored && meta.preview_ignored ? meta.preview_ignored : snap.previewRev);
+  const root = $derived(rev && origin ? `${origin}/${worktree}/${rev}/${snap.pageJS ? 'js' : 'nojs'}/` : '');
   const src = $derived(root && root + path.split('/').map(encodeURIComponent).join('/'));
 
   const marks = $derived(items.flatMap(({ c, at }, k): Mark[] => {
@@ -93,14 +95,14 @@
     missing = notFound;
     const rel = treePath(at);
     if (rel === path) elsewhere = null;
-    else if (rel && snap.tree?.files.includes(rel)) void snap.open(rel);
+    else if (rel && snap.listed(rel)) void snap.open(rel);
     else elsewhere = rel ?? at;
   }
 
   /** A link on the page to another file of the tree: open it here, as any file is opened. */
   function onGo(at: string) {
     const rel = treePath(at);
-    if (rel && rel !== path && snap.tree?.files.includes(rel)) void snap.open(rel);
+    if (rel && rel !== path && snap.listed(rel)) void snap.open(rel);
     else if (rel !== path) noFile = rel ?? at;
   }
 

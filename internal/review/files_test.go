@@ -53,20 +53,20 @@ type intervening struct {
 	wrote      bool
 }
 
-func (w *intervening) WriteFile(rel string, data []byte) error {
-	err := w.Workspace.WriteFile(rel, data)
+func (w *intervening) WriteFile(rel string, data []byte, check workspace.Check) error {
+	err := w.Workspace.WriteFile(rel, data, check)
 	w.wrote = err == nil
 	return err
 }
 
-func (w *intervening) ReadFileLimit(rel string, limit int64) ([]byte, int64, error) {
+func (w *intervening) ReadFileChecked(rel string, limit int64, check workspace.Check) ([]byte, int64, error) {
 	if w.wrote {
 		w.wrote = false
-		if err := w.Workspace.WriteFile(w.path, []byte(w.text)); err != nil {
+		if err := w.Workspace.WriteFile(w.path, []byte(w.text), nil); err != nil {
 			return nil, 0, err
 		}
 	}
-	return w.Workspace.ReadFileLimit(rel, limit)
+	return w.Workspace.ReadFileChecked(rel, limit, check)
 }
 
 func TestSaveFileAnswersWithWhatItWrote(t *testing.T) {
@@ -365,8 +365,8 @@ type partlyMoved struct {
 	left string
 }
 
-func (w partlyMoved) MoveOut(rel, dst string) error {
-	if err := w.Workspace.MoveOut(rel, dst); err != nil {
+func (w partlyMoved) MoveOut(rel, dst string, check workspace.Check) error {
+	if err := w.Workspace.MoveOut(rel, dst, check); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(w.left), 0o755); err != nil {

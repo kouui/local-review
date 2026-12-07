@@ -28,8 +28,10 @@ type Server struct {
 	Hub    *hub.Hub
 	Assets fs.FS
 	// Preview and PreviewNoJS are the origins of the HTML preview's servers (see package
-	// preview), for pages with their scripts and without; "" without them.
-	Preview, PreviewNoJS string
+	// preview), for pages with their scripts and without; "" without them. PreviewIgnored is the
+	// rev under which they serve the working tree with the files git ignores (preview.IgnoredRev):
+	// only the UI is told it.
+	Preview, PreviewNoJS, PreviewIgnored string
 }
 
 // New returns a server for h, serving the UI from assets.
@@ -58,7 +60,28 @@ func (s *Server) json(w http.ResponseWriter, v any, code int) {
 }
 
 func (s *Server) fail(w http.ResponseWriter, err error) {
-	s.json(w, map[string]string{"error": err.Error()}, http.StatusBadRequest)
+	code := http.StatusBadRequest
+	body := map[string]string{"error": err.Error()}
+	if reason := refusal(err); reason != "" {
+		code, body["reason"] = http.StatusForbidden, reason
+	}
+	s.json(w, body, code)
+}
+
+// refusal says why a path is refused by the rule of which paths are shown (see
+// workspace/visible.go), for the page to say so in its own words: "git" (in .git), "secret"
+// (secret-looking) or "ignored" (git ignores it, and ignored files aren't shown); "" for any
+// other error.
+func refusal(err error) string {
+	switch {
+	case errors.Is(err, workspace.ErrGitDir):
+		return "git"
+	case errors.Is(err, workspace.ErrSecret):
+		return "secret"
+	case errors.Is(err, workspace.ErrHidden):
+		return "ignored"
+	}
+	return ""
 }
 
 func forbidden(s *Server, w http.ResponseWriter) {
@@ -152,6 +175,8 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := query(r.URL.RawQuery)
+	// ignored=1 is the Snapshot view's "show ignored files" (see review.Repo.ShowIgnored).
+	repo := app.Repo.ShowIgnored(q["ignored"] == "1")
 	var v any
 	var err error
 	switch {
@@ -164,7 +189,7 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request) {
 		s.send(w, http.StatusOK, body, "text/html; charset=utf-8")
 		return
 	case p == "/api/meta":
-		v, err = meta(app, s.Preview, s.PreviewNoJS)
+		v, err = meta(app, s)
 	case p == "/api/diff":
 		v, err = diff(app, q)
 	case p == "/api/commits":
@@ -181,23 +206,29 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request) {
 	case p == "/api/archive":
 		v, err = archive(app)
 	case p == "/api/tree":
-		v, err = app.Repo.SnapshotTree(q["rev"])
+		v, err = repo.SnapshotTree(q["rev"])
+	case p == "/api/dir":
+		if q["path"] == "" {
+			err = errors.New("path is required")
+		} else {
+			v, err = repo.ListDir(q["path"])
+		}
 	case p == "/api/file":
 		if q["path"] == "" {
 			err = errors.New("path is required")
 		} else {
-			v, err = app.Repo.SnapshotFile(q["path"], q["rev"])
+			v, err = repo.SnapshotFile(q["path"], q["rev"])
 		}
 	case p == "/api/anchors":
 		if q["path"] == "" {
 			err = errors.New("path is required")
 		} else {
-			v, err = app.Repo.Anchors(q["path"], q["rev"])
+			v, err = repo.Anchors(q["path"], q["rev"])
 		}
 	case p == "/api/revs":
 		v, err = app.Repo.RecentRevs()
 	case p == "/api/version":
-		v, err = version(app.Repo, q)
+		v, err = version(repo, q)
 	case p == "/api/fs/trash":
 		var items []review.TrashItem
 		if items, err = app.Repo.Trash(); err == nil {
@@ -247,16 +278,18 @@ type metaResponse struct {
 	Stack     []review.Phase `json:"stack"`
 	Preview   string         `json:"preview"`
 	NoJS      string         `json:"preview_nojs"`
+	// The preview's rev for the working tree with ignored files shown.
+	PreviewIgnored string `json:"preview_ignored"`
 }
 
-func meta(app *hub.App, preview, nojs string) (any, error) {
+func meta(app *hub.App, s *Server) (any, error) {
 	st, err := app.Repo.Store.Load()
 	if err != nil {
 		return nil, err
 	}
 	root := app.Repo.Root()
 	m := metaResponse{Root: root, Name: path.Base(root), Branch: app.Repo.Git.Branch(), Base: app.Base,
-		Mode: app.Mode, HasReview: len(st.Reviews) > 0, Preview: preview, NoJS: nojs}
+		Mode: app.Mode, HasReview: len(st.Reviews) > 0, Preview: s.Preview, NoJS: s.PreviewNoJS, PreviewIgnored: s.PreviewIgnored}
 	if app.Stack != nil {
 		m.Stack = app.Stack.Phases
 	}
@@ -398,7 +431,7 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request) {
 	case m != nil:
 		v, err = repo.UpdateComment(m[1], m[2], data)
 	case strings.HasPrefix(p, "/api/fs/"):
-		s.fileOp(w, repo, strings.TrimPrefix(p, "/api/fs/"), data)
+		s.fileOp(w, repo.ShowIgnored(review.Truthy(data["ignored"])), strings.TrimPrefix(p, "/api/fs/"), data)
 		return
 	default:
 		s.json(w, map[string]string{"error": "not found"}, http.StatusNotFound)
@@ -455,8 +488,9 @@ func (s *Server) attach(w http.ResponseWriter, data review.Data) {
 //	                             name gets " (copy)" instead of failing
 //	delete  {path}               move one to the trash; restore {id} puts it back
 //
-// Each answers {path} (the trash item for delete and restore). Refused paths are 400 or 403, a
-// taken name 409 and a missing entry 404.
+// Each takes ignored: true to work on files git ignores (the Snapshot view's "show ignored
+// files"). Each answers {path} (the trash item for delete and restore). Refused paths are 400 or
+// 403 (with a reason, see refusal), a taken name 409 and a missing entry 404.
 func (s *Server) fileOp(w http.ResponseWriter, repo *review.Repo, op string, data review.Data) {
 	str := func(key string) string {
 		v, _ := data[key].(string)
@@ -506,7 +540,9 @@ func (s *Server) fsFail(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &conflict):
 		code, body["hash"] = http.StatusConflict, conflict.Hash
-	case errors.Is(err, workspace.ErrOutside), errors.Is(err, workspace.ErrGitDir), errors.Is(err, review.ErrNotEditable):
+	case refusal(err) != "":
+		code, body["reason"] = http.StatusForbidden, refusal(err)
+	case errors.Is(err, workspace.ErrOutside), errors.Is(err, review.ErrNotEditable):
 		code = http.StatusForbidden
 	case errors.Is(err, fs.ErrExist):
 		code = http.StatusConflict
@@ -516,8 +552,9 @@ func (s *Server) fsFail(w http.ResponseWriter, err error) {
 	s.json(w, body, code)
 }
 
-// put saves a file from the editor: {path, text}, with If-Match: the hash the file had when it
-// was opened (FileContent.hash), or * to overwrite whatever is there. A file changed since is a
+// put saves a file from the editor: {path, text, ignored?}, with If-Match: the hash the file had
+// when it was opened (FileContent.hash), or * to overwrite whatever is there; ignored: true for a
+// file git ignores (see fileOp). A file changed since is a
 // 409 with its hash now; the answer is the file as saved. Like POSTs, it needs X-Local-Review: 1.
 func (s *Server) put(w http.ResponseWriter, r *http.Request) {
 	if !hostOK(r) || r.Header.Get("X-Local-Review") != "1" {
@@ -549,7 +586,7 @@ func (s *Server) put(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, errors.New("path and text must be strings"))
 		return
 	}
-	fc, err := app.Repo.SaveFile(path, strings.Trim(strings.TrimPrefix(r.Header.Get("If-Match"), "W/"), `"`), text)
+	fc, err := app.Repo.ShowIgnored(review.Truthy(data["ignored"])).SaveFile(path, strings.Trim(strings.TrimPrefix(r.Header.Get("If-Match"), "W/"), `"`), text)
 	if err != nil {
 		s.fsFail(w, err)
 		return

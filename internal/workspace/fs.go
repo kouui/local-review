@@ -20,6 +20,10 @@ import (
 // with os.Root, so a link put in after the check can't send a write elsewhere. A symlink that is
 // itself the entry operated on is never followed: deleting, renaming or moving one moves the
 // link. os.Root can't rename before Go 1.25, so renames and moves go by the checked real paths.
+//
+// Every entry operated on also goes by the rule of which paths are shown (see visible.go), as
+// named and where the folders on its way lead: never in .git or secret-looking (Denied), and
+// whatever the operation's Check adds (hidden paths, unless they are shown).
 
 var (
 	// ErrInvalidPath is returned for a path that is empty, names the root itself, or has a NUL
@@ -141,10 +145,15 @@ type entry struct {
 func (e *entry) abs() string { return filepath.Join(e.rootReal, filepath.FromSlash(e.real)) }
 
 // entry checks rel and opens the directory it is in. With mkdirs, missing directories on the
-// way are made (inside the root only: the part that exists is resolved and checked first).
-func (w *gitWorkspace) entry(rel string, mkdirs bool) (*entry, error) {
+// way are made (inside the root only: the part that exists is resolved and checked first). rel,
+// and its path with the folders' symlinks resolved, must pass Denied and check (if any) before
+// anything is made.
+func (w *gitWorkspace) entry(rel string, mkdirs bool, check Check) (*entry, error) {
 	c, err := Clean(rel)
 	if err != nil {
+		return nil, err
+	}
+	if err := denied(c, "", check); err != nil {
 		return nil, err
 	}
 	rootReal, err := w.realRoot()
@@ -171,6 +180,11 @@ func (w *gitWorkspace) entry(rel string, mkdirs bool) (*entry, error) {
 	dirReal, err := inside(rootReal, real)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s", err, rel)
+	}
+	if real := path.Join(append([]string{dirReal}, append(parts[n:], name)...)...); real != c {
+		if err := denied(real, "", check); err != nil {
+			return nil, err
+		}
 	}
 	root, err := os.OpenRoot(rootReal)
 	if err != nil {
@@ -199,7 +213,7 @@ func (w *gitWorkspace) entry(rel string, mkdirs bool) (*entry, error) {
 
 // Lstat describes the entry at rel without following a symlink at its end.
 func (w *gitWorkspace) Lstat(rel string) (fs.FileInfo, error) {
-	e, err := w.entry(rel, false)
+	e, err := w.entry(rel, false, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -209,8 +223,8 @@ func (w *gitWorkspace) Lstat(rel string) (fs.FileInfo, error) {
 
 // CreateFile makes a new file with data in it; it is an error (fs.ErrExist) if anything is at
 // rel already. Missing directories on the way are made.
-func (w *gitWorkspace) CreateFile(rel string, data []byte) error {
-	e, err := w.entry(rel, true)
+func (w *gitWorkspace) CreateFile(rel string, data []byte, check Check) error {
+	e, err := w.entry(rel, true, check)
 	if err != nil {
 		return err
 	}
@@ -227,20 +241,22 @@ func (w *gitWorkspace) CreateFile(rel string, data []byte) error {
 }
 
 // WriteFile replaces the content of an existing regular file. A symlink at rel is followed when
-// it leads to a file inside the root (as reads follow it); one that leads outside it, or into
-// .git, is refused.
-func (w *gitWorkspace) WriteFile(rel string, data []byte) error {
-	if _, err := Clean(rel); err != nil {
-		return err
-	}
-	real, err := w.realPath(rel)
+// it leads to a file inside the root (as reads follow it); one that leads outside it, or to what
+// rel itself would be refused as (into .git, to a secret-looking file, or to one check refuses),
+// is refused.
+func (w *gitWorkspace) WriteFile(rel string, data []byte, check Check) error {
+	c, err := Clean(rel)
 	if err != nil {
 		return err
 	}
-	if InGit(real) {
-		return fmt.Errorf("%w: %s", ErrGitDir, rel)
+	real, err := w.realPath(c)
+	if err != nil {
+		return err
 	}
-	e, err := w.entry(real, false)
+	if err := denied(c, real, check); err != nil {
+		return err
+	}
+	e, err := w.entry(real, false, nil)
 	if err != nil {
 		return err
 	}
@@ -275,8 +291,8 @@ func (w *gitWorkspace) WriteFile(rel string, data []byte) error {
 
 // Mkdir makes a directory, and any missing ones on the way. It is an error (fs.ErrExist) if
 // anything is at rel already.
-func (w *gitWorkspace) Mkdir(rel string) error {
-	e, err := w.entry(rel, true)
+func (w *gitWorkspace) Mkdir(rel string, check Check) error {
+	e, err := w.entry(rel, true, check)
 	if err != nil {
 		return err
 	}
@@ -286,9 +302,9 @@ func (w *gitWorkspace) Mkdir(rel string) error {
 
 // pair opens the entries at from (which must exist) and to (which must not, unless it is from
 // itself in another letter case, as on a case-insensitive disk), refusing to put a folder
-// inside itself.
-func (w *gitWorkspace) pair(from, to string) (src, dst *entry, err error) {
-	if src, err = w.entry(from, false); err != nil {
+// inside itself. Both go by check.
+func (w *gitWorkspace) pair(from, to string, check Check) (src, dst *entry, err error) {
+	if src, err = w.entry(from, false, check); err != nil {
 		return nil, nil, err
 	}
 	si, err := src.dir.Lstat(src.name)
@@ -296,7 +312,7 @@ func (w *gitWorkspace) pair(from, to string) (src, dst *entry, err error) {
 		src.dir.Close()
 		return nil, nil, err
 	}
-	if dst, err = w.entry(to, false); err != nil {
+	if dst, err = w.entry(to, false, check); err != nil {
 		src.dir.Close()
 		return nil, nil, err
 	}
@@ -344,32 +360,146 @@ func caseAlias(src, dst *entry, si, di fs.FileInfo) bool {
 }
 
 // Rename renames or moves an entry (a symlink is moved, not what it leads to). to must not
-// exist, and the directory it goes in must.
-func (w *gitWorkspace) Rename(from, to string) error {
-	src, dst, err := w.pair(from, to)
-	if err != nil {
-		return err
-	}
-	defer src.dir.Close()
-	defer dst.dir.Close()
-	return os.Rename(src.abs(), dst.abs())
-}
-
-// Copy copies an entry to to, which must not exist; a directory is copied with everything in
-// it but .git entries. Symlinks are copied as links, and only ones that lead inside the root
-// (and outside .git) both where they are and where they are copied to: a relative target means
-// something else from another folder. A copy that is refused or fails part way is undone.
-func (w *gitWorkspace) Copy(from, to string) error {
-	src, dst, err := w.pair(from, to)
+// exist, and the directory it goes in must. check goes for every entry moved (but .git entries
+// and secret-looking ones, which are never shown), where it is and where it goes, all at once
+// before the move, and for where each link moved leads, from where it is and, after the move,
+// from where it went (a relative target means something else from another folder): a folder
+// with an ignored file in it is moved only while ignored files are shown, as the file may not
+// be ignored where it goes. A move refused after it is made is undone.
+func (w *gitWorkspace) Rename(from, to string, check Check) error {
+	src, dst, err := w.pair(from, to, check)
 	if err != nil {
 		return err
 	}
 	defer src.dir.Close()
 	defer dst.dir.Close()
 	var links []string
-	m, err := copyEntry(src.dir, src.name, src.abs(), dst.dir, dst.name, dst.abs(), src.rootReal, &links)
+	if check != nil {
+		var paths []string
+		if err := moving(src.dir, src.name, src.abs(), "", src.real, dst.real, src.rootReal, &paths, &links); err != nil {
+			return err
+		}
+		if len(paths) > 0 {
+			if err := check(paths...); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.Rename(src.abs(), dst.abs()); err != nil {
+		return err
+	}
+	var leads []string
+	for _, l := range links {
+		to, err := leadsTo(src.rootReal, filepath.Join(dst.abs(), filepath.FromSlash(l)))
+		if err == nil && to != nil {
+			leads = append(leads, *to)
+		}
+		if err != nil {
+			return undoMove(src, dst, err)
+		}
+	}
+	if len(leads) > 0 {
+		if err := check(leads...); err != nil {
+			return undoMove(src, dst, err)
+		}
+	}
+	return nil
+}
+
+// undoMove moves dst back to src, after the move was refused with err.
+func undoMove(src, dst *entry, err error) error {
+	if uerr := os.Rename(dst.abs(), src.abs()); uerr != nil {
+		return errors.Join(err, fmt.Errorf("undoing the move: %w", uerr))
+	}
+	return err
+}
+
+// moving lists, for a move of the entry name in dir (rel inside what is moved, at abs) from
+// under srel to under drel, the paths check goes for before the move: each entry in a folder
+// (but .git entries and secret-looking ones, which aren't gone into) where it is and where it
+// goes, and where each link leads from where it is; and the links, by rel.
+func moving(dir *os.Root, name, abs, rel, srel, drel, rootReal string, paths, links *[]string) error {
+	li, err := dir.Lstat(name)
+	if err != nil {
+		return err
+	}
+	switch {
+	case li.Mode()&fs.ModeSymlink != 0:
+		*links = append(*links, rel)
+		to, err := leadsTo(rootReal, abs)
+		if err != nil {
+			return err
+		}
+		if to != nil {
+			*paths = append(*paths, *to)
+		}
+	case li.IsDir():
+		sub, err := enter(dir, name)
+		if err != nil {
+			return err
+		}
+		defer sub.Close()
+		d, err := sub.Open(".")
+		if err != nil {
+			return err
+		}
+		names, err := d.Readdirnames(-1)
+		d.Close()
+		if err != nil {
+			return err
+		}
+		for _, n := range names {
+			if strings.EqualFold(n, ".git") || SecretName(n) {
+				continue
+			}
+			r := path.Join(rel, n)
+			*paths = append(*paths, path.Join(srel, r), path.Join(drel, r))
+			if err := moving(sub, n, filepath.Join(abs, n), r, srel, drel, rootReal, paths, links); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// leadsTo is where the link at abs leads, relative to the real root; nil if that is nowhere,
+// outside the root (which a move leaves as it is) or the root itself (which is shown), and an
+// error if it is in .git.
+func leadsTo(rootReal, abs string) (*string, error) {
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return nil, nil
+	}
+	to, err := inside(rootReal, real)
+	if errors.Is(err, ErrOutside) {
+		return nil, nil
+	} else if err != nil {
+		return nil, fmt.Errorf("%w: %s leads to %s", err, filepath.Base(abs), real)
+	} else if to == "" {
+		return nil, nil
+	}
+	return &to, nil
+}
+
+// Copy copies an entry to to, which must not exist; a directory is copied with everything in
+// it but .git entries and secret-looking ones (see SecretName), which are never read. Symlinks
+// are copied as links, and only ones that lead inside the root (and outside .git) both where
+// they are and where they are copied to: a relative target means something else from another
+// folder. check goes for every entry copied, where it is and where its copy goes, and for where
+// each link leads from both: a folder with an ignored file in it is copied only while ignored
+// files are shown, as the file's copy may not be ignored. A copy that is refused or fails part
+// way is undone.
+func (w *gitWorkspace) Copy(from, to string, check Check) error {
+	src, dst, err := w.pair(from, to, check)
+	if err != nil {
+		return err
+	}
+	defer src.dir.Close()
+	defer dst.dir.Close()
+	var links []string
+	m, err := copyEntry(src.dir, src.name, src.abs(), src.real, dst.dir, dst.name, dst.abs(), dst.real, src.rootReal, check, &links)
 	// Even a copy that failed part way may have made links, so they are checked either way.
-	if bad := checkCopiedLinks(src.rootReal, links); err == nil {
+	if bad := checkCopiedLinks(src.rootReal, links, check); err == nil {
 		err = bad
 	}
 	if err != nil && m != nil {
@@ -419,13 +549,17 @@ func undo(dir *os.Root, m *made) error {
 }
 
 // checkCopiedLinks resolves the links a copy made, once all of it is there (a link may lead
-// through another), and removes each that leads out of the root, into .git, or nowhere.
-func checkCopiedLinks(rootReal string, links []string) error {
+// through another), and removes each that leads out of the root, into .git, nowhere, or where
+// check (if any) refuses.
+func checkCopiedLinks(rootReal string, links []string, check Check) error {
 	var first error
 	for _, l := range links {
 		real, err := filepath.EvalSymlinks(l)
 		if err == nil {
-			_, err = inside(rootReal, real)
+			var to string
+			if to, err = inside(rootReal, real); err == nil && check != nil {
+				err = check(to)
+			}
 		} else {
 			err = fmt.Errorf("%w: a link that leads nowhere", ErrInvalidPath)
 		}
@@ -444,9 +578,10 @@ func checkCopiedLinks(rootReal string, links []string) error {
 	return first
 }
 
-// copyEntry copies sname in sdir to dname in ddir, and returns what it made, even when it fails
-// part way (nil if it made nothing).
-func copyEntry(sdir *os.Root, sname, sabs string, ddir *os.Root, dname, dabs, rootReal string, links *[]string) (*made, error) {
+// copyEntry copies sname in sdir (srel from the real root) to dname in ddir (drel), and returns
+// what it made, even when it fails part way (nil if it made nothing). The entries of a folder go
+// by check (if any) before any is copied; so does where a link leads.
+func copyEntry(sdir *os.Root, sname, sabs, srel string, ddir *os.Root, dname, dabs, drel, rootReal string, check Check, links *[]string) (*made, error) {
 	li, err := sdir.Lstat(sname)
 	if err != nil {
 		return nil, err
@@ -465,8 +600,14 @@ func copyEntry(sdir *os.Root, sname, sabs string, ddir *os.Root, dname, dabs, ro
 		if err != nil {
 			return nil, err
 		}
-		if _, err := inside(rootReal, real); err != nil {
+		to, err := inside(rootReal, real)
+		if err != nil {
 			return nil, fmt.Errorf("%w: %s leads to %s", err, sname, real)
+		}
+		if check != nil {
+			if err := check(to); err != nil {
+				return nil, err
+			}
 		}
 		target, err := os.Readlink(sabs)
 		if err != nil {
@@ -509,11 +650,20 @@ func copyEntry(sdir *os.Root, sname, sabs string, ddir *os.Root, dname, dabs, ro
 		if err != nil {
 			return m, err
 		}
+		kept, paths := names[:0], []string{}
 		for _, n := range names {
-			if strings.EqualFold(n, ".git") {
-				continue
+			if !strings.EqualFold(n, ".git") && !SecretName(n) {
+				kept = append(kept, n)
+				paths = append(paths, path.Join(srel, n), path.Join(drel, n))
 			}
-			k, err := copyEntry(ssub, n, filepath.Join(sabs, n), dsub, n, filepath.Join(dabs, n), rootReal, links)
+		}
+		if check != nil && len(paths) > 0 {
+			if err := check(paths...); err != nil {
+				return m, err
+			}
+		}
+		for _, n := range kept {
+			k, err := copyEntry(ssub, n, filepath.Join(sabs, n), path.Join(srel, n), dsub, n, filepath.Join(dabs, n), path.Join(drel, n), rootReal, check, links)
 			if k != nil {
 				m.kids = append(m.kids, k)
 			}
@@ -557,8 +707,8 @@ func copyEntry(sdir *os.Root, sname, sabs string, ddir *os.Root, dname, dabs, ro
 
 // MoveOut moves the entry at rel out of the root, to dst (an absolute path that must not exist):
 // how a deleted entry goes to the trash. A symlink is moved, not what it leads to.
-func (w *gitWorkspace) MoveOut(rel, dst string) error {
-	e, err := w.entry(rel, false)
+func (w *gitWorkspace) MoveOut(rel, dst string, check Check) error {
+	e, err := w.entry(rel, false, check)
 	if err != nil {
 		return err
 	}
@@ -571,8 +721,8 @@ func (w *gitWorkspace) MoveOut(rel, dst string) error {
 
 // MoveIn moves src (an absolute path outside the root) to rel, which must not exist: how an
 // entry comes back from the trash. Missing directories on the way are made.
-func (w *gitWorkspace) MoveIn(src, rel string) error {
-	e, err := w.entry(rel, true)
+func (w *gitWorkspace) MoveIn(src, rel string, check Check) error {
+	e, err := w.entry(rel, true, check)
 	if err != nil {
 		return err
 	}

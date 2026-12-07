@@ -10,6 +10,7 @@ import (
 
 	"github.com/kouui/local-review/internal/anchor"
 	"github.com/kouui/local-review/internal/textutil"
+	"github.com/kouui/local-review/internal/workspace"
 )
 
 // The agent-facing output of list, chat and status. Agents parse this text, so it must not
@@ -149,8 +150,11 @@ func around(lines []string, start, end int) []excerptRow {
 const maxElementLines = 10
 
 // excerpt is the code around a location, with line numbers and a marker on each line it covers;
-// "" for a whole file.
+// "" for a whole file, and for a file that is never shown (see redact).
 func (r *Repo) excerpt(loc *Location, branch string, ann *Annotation) string {
+	if workspace.Denied(loc.Path()) != nil {
+		return ""
+	}
 	found := ann != nil && !ann.Outdated && ann.CurrentLine != nil && *ann.CurrentLine != 0
 	switch loc.Type() {
 	case anchor.TypeLines:

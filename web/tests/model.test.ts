@@ -40,6 +40,13 @@ describe('fileTree', () => {
     const src = tree.kids[0];
     expect(isDir(src) && src.kids.map((k) => k.name)).toEqual(['A.kt', 'empty']);
   });
+
+  it('puts folders with nothing listed where their files would be, with merged', () => {
+    const tree = fileTree(['.env.example', 'build.gradle', 'debug.log', 'src/A.kt', 'src/z.kt'], (p) => p, ['node_modules', 'build', 'src/m'], true);
+    expect(tree.kids.map((k) => k.name)).toEqual(['.env.example', 'build.gradle', 'build', 'debug.log', 'node_modules', 'src']);
+    const src = tree.kids[5];
+    expect(isDir(src) && src.kids.map((k) => k.name)).toEqual(['A.kt', 'm', 'z.kt']);
+  });
 });
 
 describe('file operation paths', () => {
