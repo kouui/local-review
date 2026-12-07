@@ -5,7 +5,7 @@
 // with the same checks. What sticks below it (sidebar, chat, file headers) follows its height.
 // Comments in all three states are open, so the counts and the Submit button are at their longest.
 import { expect, test, type Page } from '@playwright/test';
-import { api, cli, dropComments, env, open, setMode } from './helpers';
+import { SPLIT, TEST, api, cli, dropComments, env, file, open, setMode } from './helpers';
 
 const LANGS = ['zh', 'en', 'ja'] as const;
 const WIDTHS = [1400, 1280, 1024];
@@ -241,3 +241,27 @@ for (const lang of LANGS) {
     }
   });
 }
+
+// Picking a file in the sidebar puts its section just below the header, however many rows the
+// header takes: none of the section is behind it, so its sticky file header doesn't slide down
+// over the first rows of the diff.
+test('a file picked in the sidebar starts below the header, also when the header wraps', async ({ page }) => {
+  await open(page);
+  await setMode(page, 'branch');
+  const problems: string[] = [];
+  for (const width of [1400, 640, 520]) {
+    await page.setViewportSize({ width, height: 600 });
+    await frame(page);
+    for (const path of [SPLIT, TEST]) {
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.locator(`aside [data-path="${path}"]`).click();
+      await frame(page);
+      const at = await file(page, path).evaluate((sec) => ({
+        top: Math.round(sec.getBoundingClientRect().top),
+        header: document.querySelector('header')!.offsetHeight,
+      }));
+      if (at.top !== at.header + 12) problems.push(`${width}px ${path}: the section starts at ${at.top}px, the header is ${at.header}px high`);
+    }
+  }
+  expect(problems).toEqual([]);
+});

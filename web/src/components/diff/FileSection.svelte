@@ -62,7 +62,7 @@
 
 <style>
   /* Jumps land below the sticky header instead of under it. */
-  .file { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 20px; overflow: clip; scroll-margin-top: 64px; }
+  .file { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 20px; overflow: clip; scroll-margin-top: calc(var(--header-h) + 12px); }
   .fhead { position: sticky; top: var(--header-h); z-index: 5; display: flex; gap: 12px; align-items: center; padding: 8px 12px;
            background: var(--panel); border-bottom: 1px solid var(--border); }
   .collapsed .fhead { border-bottom: none; }
