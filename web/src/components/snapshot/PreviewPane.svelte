@@ -39,7 +39,7 @@
 
   const marks = $derived(items.flatMap(({ c, at }, k): Mark[] => {
     const m = { id: c.id, n: k + 1, label: t('preview.badge', { n: k + 1 }), draft: c.status === 'draft' };
-    if (at.element) return [{ ...m, css: at.element }];
+    if (at.element) return [{ ...m, element: { css: at.element.css, tag: at.element.tag, text: at.element.text } }];
     if (at.text) return [{ ...m, text: { exact: at.text.exact, prefix: at.text.prefix, suffix: at.text.suffix, position: at.text.position } }];
     return [];
   }));
@@ -74,6 +74,7 @@
     const m = e.data as FromPage;
     if (!m || m.lr !== 1) return;
     if (m.type === 'page') onPage(m.path, m.missing);
+    else if (m.type === 'missing') missing = m.missing;
     else if (m.type === 'pick') onPick(m.pick);
     else if (m.type === 'open') openCard(m.id);
     else if (m.type === 'go') onGo(m.path);
@@ -177,7 +178,8 @@
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div class="card" class:flash={flashed === c.id} data-card={c.id} onclick={(e) => cardClick(e, c.id)}>
         <!-- The card's own button, for the keyboard and screen readers; a click elsewhere on the card does the same. -->
-        <button class="num" class:off={!at.element && !at.text} class:draft={c.status === 'draft'} disabled={!at.element && !at.text}
+        <button class="num" class:off={(!at.element && !at.text) || missing.includes(c.id)} class:draft={c.status === 'draft'}
+                disabled={(!at.element && !at.text) || missing.includes(c.id)}
                 aria-label={t('preview.show', { n: k + 1 })} title={t('preview.show', { n: k + 1 })} data-testid="card-show"
                 onclick={() => send({ type: 'focus', id: c.id })}>{k + 1}</button>
         {#if missing.includes(c.id)}<span class="hint missing">{t('preview.notOnPage')}</span>{/if}

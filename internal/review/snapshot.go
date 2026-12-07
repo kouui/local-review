@@ -301,13 +301,15 @@ type Anchors struct {
 }
 
 // AnchorAt is one comment's place in the content. In an HTML file it also says where the comment
-// is on the rendered page: the CSS path of its element, or the text the page shows for its quote
-// (or for an element found only by its text).
+// is on the rendered page: its element as the file has it now (its CSS path, tag and text's
+// fingerprint, which the annotation script finds on the page by the same rule as the server, see
+// anchor/locate.go), or the text the page shows for its quote (or for an element found only by
+// its text).
 type AnchorAt struct {
 	ID string `json:"id"`
 	*Annotation
-	Element string        `json:"element,omitempty"`
-	Text    *anchor.Quote `json:"text,omitempty"`
+	Element *anchor.Element `json:"element,omitempty"`
+	Text    *anchor.Quote   `json:"text,omitempty"`
 }
 
 // Anchors lists the comments that are about the file p at rev ("" for the working tree), with
@@ -391,8 +393,9 @@ func (r *Repo) Anchors(p, rev string) (*Anchors, error) {
 			f, ok := position(&c.Location, func() *anchor.Content { return shown })
 			at := AnchorAt{ID: c.ID, Annotation: annotation(f, ok)}
 			if ok && html {
-				at.Element = f.CSS
-				if f.CSS == "" && f.From < f.To {
+				if f.CSS != "" {
+					at.Element = &anchor.Element{CSS: f.CSS, Tag: f.Tag, Text: f.Text}
+				} else if f.From < f.To {
 					at.Text = anchor.ShownQuote(shown, f.From, f.To)
 				}
 			}

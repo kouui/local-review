@@ -1,6 +1,7 @@
 // The messages between the review UI and the annotation script in a previewed page (see
 // annotate.ts). They go through postMessage, each side posting only to the other's origin and
 // taking messages only from it; every message carries lr: 1.
+import type { Wanted } from './locate';
 
 /**
  * A part of the page's text: the text, a little of what is around it, and where it starts in the
@@ -14,14 +15,18 @@ export interface PageText {
   position: number;
 }
 
-/** A comment on the page: its element (a CSS path) or its text, numbered like its card. */
+/**
+ * A comment on the page: its element or its text, numbered like its card. The element is as the
+ * file has it now (its CSS path there, tag and text's fingerprint); the page finds it by the
+ * server's rule (locate.ts), which the path alone may not lead to when the page's scripts ran.
+ */
 export interface Mark {
   id: string;
   n: number;
   /** What its badge (a button that shows its card) says to screen readers. */
   label: string;
   draft: boolean;
-  css?: string;
+  element?: Wanted;
   text?: PageText;
 }
 
@@ -47,6 +52,8 @@ export type Pick =
 export type FromPage =
   /** The page took a state: which page it is (it may have been navigated), and marks not found. */
   | { lr: 1; type: 'page'; path: string; missing: string[] }
+  /** The page changed which marks it has (its scripts added or removed their elements). */
+  | { lr: 1; type: 'missing'; missing: string[] }
   | { lr: 1; type: 'pick'; pick: Pick }
   /** A mark's badge was clicked. */
   | { lr: 1; type: 'open'; id: string }

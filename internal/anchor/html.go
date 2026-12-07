@@ -705,7 +705,7 @@ func (p *page) findElement(e *Element) (Found, bool) {
 		func(n *html.Node) string { return n.Data }, p.fingerprint, p.cssPath); ok {
 		s := p.at[n]
 		start, end := p.lines(s)
-		return Found{Start: start, End: end, From: s.from, To: s.to, CSS: p.cssPath(n)}, true
+		return Found{Start: start, End: end, From: s.from, To: s.to, CSS: p.cssPath(n), Tag: n.Data, Text: p.fingerprint(n)}, true
 	}
 	if from, to, ok := FindQuote(p.src, e.Fallback); ok {
 		start, end := p.lines(span{from, to})

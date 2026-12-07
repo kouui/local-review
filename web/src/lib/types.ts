@@ -232,8 +232,11 @@ export interface FileContent {
 /** One comment's place in a file's content; in an HTML file, also on its rendered page. */
 export interface AnchorAt extends Annotation {
   id: string;
-  /** The CSS path of its element now. */
-  element?: string;
+  /**
+   * Its element as the file has it now (its CSS path, tag and text's fingerprint): the preview
+   * finds it on the page by the same rule as the server (src/preview/locate.ts).
+   */
+  element?: PageElement;
   /** The page's text it is about (a quote, or an element found only by its text). */
   text?: Quote;
 }
