@@ -23,6 +23,8 @@ export interface Meta {
   /** The origins of the HTML preview's servers, for pages with their scripts and without ("" without them). */
   preview: string;
   preview_nojs: string;
+  /** The preview's revision for the working tree with the files git ignores ("show ignored files"). */
+  preview_ignored?: string;
 }
 
 export interface Worktree {
@@ -62,6 +64,8 @@ export interface FileDiff {
   test?: boolean;
   /** Set by the UI: every change in this file is whitespace and whitespace is hidden. */
   wsOnly?: boolean;
+  /** A secret-looking file (.env, keys): listed without its lines. */
+  secret?: boolean;
 }
 
 export interface DiffView {
@@ -196,6 +200,21 @@ export interface Tree {
   dirs: string[];
   /** A fingerprint of the working tree's files and folders, which changes as they come and go. */
   version?: string;
+  /**
+   * With ignored files shown (the working tree's only): the files git ignores, and the folders
+   * it ignores as a whole, without what is in them (DirListing, once one is opened).
+   */
+  ignored?: string[];
+  ignored_dirs?: string[];
+}
+
+/** One working-tree folder's entries (full paths), at most max of them (truncated: there are more). */
+export interface DirListing {
+  path: string;
+  files: string[];
+  dirs: string[];
+  truncated: boolean;
+  max: number;
 }
 
 /** A deleted file or folder in the trash, until it is restored or `clean` empties it. */

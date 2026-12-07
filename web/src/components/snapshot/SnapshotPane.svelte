@@ -126,6 +126,7 @@
   <section class="file" data-testid="snap-file" data-path={snap.selected}>
     <div class="fhead">
       <span class="path" data-content><PathText path={snap.selected} /></span>
+      {#if !snap.rev && snap.isIgnored(snap.selected)}<span class="tag ignored" data-testid="ignored-tag">{t('snapshot.ignored')}</span>{/if}
       {#if content}<span class="hint">{size(content.size)}</span>{/if}
       {#if snap.rev && snap.commentRev}<span class="hint" data-content>{revTag(snap.commentRev)}</span>{/if}
       {#if page}
@@ -197,6 +198,7 @@
   .outside { padding: 8px 16px 0; border-bottom: 1px solid var(--divider); }
   .dirty { color: var(--warn); font-size: 12px; white-space: nowrap; }
   .ro { white-space: nowrap; }
+  .ignored { white-space: nowrap; color: var(--muted); border-color: var(--border); }
   .changed { display: flex; gap: 8px; align-items: center; padding: 6px 12px; background: var(--warn-bg); font-size: 13px;
              border-bottom: 1px solid var(--border); }
   .note.hint { padding: 6px 12px; border-bottom: 1px solid var(--divider); }

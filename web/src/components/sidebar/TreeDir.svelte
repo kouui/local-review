@@ -4,7 +4,7 @@
   import { isDir, type DirInfo, type DirNode, type FileNode } from '../../lib/tree';
   import TreeDir from './TreeDir.svelte';
 
-  let { node, depth = 0, isClosed, toggle, file, dirInfo, draggable = false }: {
+  let { node, depth = 0, isClosed, toggle, file, dirInfo, draggable = false, muted, after }: {
     node: DirNode<T>;
     depth?: number;
     isClosed: (dir: string) => boolean;
@@ -13,6 +13,10 @@
     dirInfo?: (dir: DirNode<T>, closed: boolean) => DirInfo;
     /** Folders can be dragged (to move them). */
     draggable?: boolean;
+    /** A folder drawn muted (git ignores it), with this title. */
+    muted?: (dir: string) => string | null;
+    /** Drawn under an open folder's contents (a note about them). */
+    after?: Snippet<[DirNode<T>, number]>;
   } = $props();
 </script>
 
@@ -20,14 +24,15 @@
   {#if isDir(k)}
     {@const closed = isClosed(k.dir)}
     {@const info = dirInfo?.(k, closed)}
-    <div class="dir" class:closed class:viewed={info?.viewed} class:current={info?.current} style:padding-left="{8 + depth * 14}px"
-         title={k.dir} role="button" tabindex="0" aria-expanded={!closed} data-dir={k.dir} draggable={draggable ? 'true' : undefined}
+    {@const mute = muted?.(k.dir) ?? null}
+    <div class="dir" class:closed class:viewed={info?.viewed} class:current={info?.current} class:muted={!!mute} style:padding-left="{8 + depth * 14}px"
+         title={mute ? `${k.dir} (${mute})` : k.dir} role="button" tabindex="0" aria-expanded={!closed} data-dir={k.dir} draggable={draggable ? 'true' : undefined}
          onclick={() => toggle(k.dir)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(k.dir); } }}>
       <span class="caret">▾</span><span class="name" data-content>&lrm;{k.name}&lrm;</span>
       {#if closed && info?.cnt}<span class="cnt">{info.cnt}</span>{/if}
     </div>
     {#if !closed}
-      <div class="kids"><TreeDir node={k} depth={depth + 1} {isClosed} {toggle} {file} {dirInfo} {draggable} /></div>
+      <div class="kids"><TreeDir node={k} depth={depth + 1} {isClosed} {toggle} {file} {dirInfo} {draggable} {muted} {after} />{@render after?.(k, depth + 1)}</div>
     {/if}
   {:else}
     {@render file(k, depth)}
@@ -42,6 +47,7 @@
   .dir.closed .caret { transform: rotate(-90deg); }
   /* A merged folder is truncated from the start, keeping the deepest (most telling) folder visible. */
   .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; direction: rtl; text-align: left; }
-  .dir.viewed { color: var(--faint); }
+  .dir.viewed, .dir.muted { color: var(--faint); }
+  .dir.muted .name { font-style: italic; }
   .dir.current { background: var(--panel); color: var(--fg); box-shadow: inset 2px 0 0 var(--accent); }
 </style>

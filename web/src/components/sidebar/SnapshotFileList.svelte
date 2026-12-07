@@ -2,9 +2,11 @@
   // The snapshot's files as a tree, with a filter. In the working tree it also takes file
   // operations: a context menu (new file or folder, rename, copy, paste, delete), their keys on
   // the item with focus (F2, Ctrl/⌘+C and V, Del), dragging an item onto a folder to move it, and
-  // the trash. History revisions are read-only and offer none of it.
+  // the trash. History revisions are read-only and offer none of it. "Ignored files" lists the
+  // files git ignores too, muted, and the folders it ignores as a whole closed: such a folder is
+  // read when it is opened (see SnapshotStore.toggleDir), and is never opened by "expand all".
   import { t } from '../../lib/i18n/index.svelte';
-  import { allDirs, dirsOf, fileTree, type FileNode } from '../../lib/tree';
+  import { allDirs, dirsOf, fileTree, type DirNode, type FileNode } from '../../lib/tree';
   import { useApp } from '../../lib/state/app.svelte';
   import { parentOf } from '../../lib/state/snapshot.svelte';
   import TreeDir from './TreeDir.svelte';
@@ -28,34 +30,41 @@
   const DRAG_TYPE = 'application/x-local-review-path';
 
   const files = $derived.by(() => {
-    const all = snap.tree?.files ?? [];
+    const all = snap.allFiles;
     const q = filter.trim().toLowerCase();
     return q ? all.filter((p) => p.toLowerCase().includes(q)) : all;
   });
-  const tree = $derived(fileTree(files, (p) => p, filter.trim() ? [] : (snap.tree?.dirs ?? [])));
+  const tree = $derived(fileTree(files, (p) => p, filter.trim() ? [] : snap.allDirs, snap.ig));
   // Big trees start with their folders closed (except the way to the open file); a filter opens all.
   const defaultClosed = $derived(files.length > 400 && !filter.trim());
   const openPath = $derived(new Set(snap.selected ? dirsOf(tree, snap.selected) : []));
 
   function isClosed(dir: string) {
     void closedVersion;
+    if (snap.lazy(dir)) return !snap.openDirs.has(dir);
     if (filter.trim()) return false;
     const v = prefs.get(`dir:snap:${dir}`, '');
     return v ? v === '1' : defaultClosed && !openPath.has(dir);
   }
   function toggle(dir: string) {
+    if (snap.lazy(dir)) return snap.toggleDir(dir);
     prefs.set(`dir:snap:${dir}`, isClosed(dir) ? '0' : '1');
     closedVersion++;
   }
   function setAll(closed: boolean) {
-    for (const d of allDirs(tree)) prefs.set(`dir:snap:${d}`, closed ? '1' : '0');
+    for (const d of allDirs(tree)) if (!snap.lazy(d)) prefs.set(`dir:snap:${d}`, closed ? '1' : '0');
+    if (closed) snap.closeDirs();
     closedVersion++;
   }
   /** Opens a folder (and the ones it is in), so what was just put there shows. */
   function reveal(path: string) {
-    for (let d = parentOf(path); d; d = parentOf(d)) prefs.set(`dir:snap:${d}`, '0');
+    for (let d = parentOf(path); d; d = parentOf(d)) {
+      if (!snap.lazy(d)) prefs.set(`dir:snap:${d}`, '0');
+      else if (!snap.openDirs.has(d)) snap.toggleDir(d);
+    }
     closedVersion++;
   }
+  const mutedDir = (dir: string) => (snap.isIgnored(dir) ? t('snapshot.ignored') : null);
 
   $effect(() => {
     void snap.selected;
@@ -221,12 +230,27 @@
 <svelte:window onmousedown={closeMenu} onkeydown={(e) => { if (e.key === 'Escape') menu = null; }} onblur={() => (menu = null)} />
 
 {#snippet fileRow(node: FileNode<string>, depth: number)}
-  <a href="#{encodeURIComponent(node.path)}" class="file" class:current={snap.selected === node.path} style:padding-left="{8 + depth * 14}px"
-     title={node.path} data-path={node.path} draggable={snap.writable ? 'true' : undefined}
+  {@const ignored = snap.isIgnored(node.path)}
+  <a href="#{encodeURIComponent(node.path)}" class="file" class:current={snap.selected === node.path} class:ignored style:padding-left="{8 + depth * 14}px"
+     title={ignored ? `${node.path} (${t('snapshot.ignored')})` : node.path} data-path={node.path} data-ignored={ignored ? '' : undefined}
+     draggable={snap.writable ? 'true' : undefined}
      onclick={(e) => { e.preventDefault(); ui.closeFilesOverlay(); void snap.open(node.path); }}>
     <span class="name" data-content>{node.name}</span>
     {#if snap.writable && snap.dirty && snap.editing?.path === node.path}<span class="dirty" title={t('editor.unsaved')}>●</span>{/if}
   </a>
+{/snippet}
+
+{#snippet dirNote(node: DirNode<string>, depth: number)}
+  {#if snap.lazy(node.dir) && snap.openDirs.has(node.dir)}
+    {@const got = snap.dirs.get(node.dir)}
+    {#if !got}
+      <div class="hint dirnote" style:padding-left="{8 + depth * 14}px">{t('loading')}</div>
+    {:else if 'error' in got}
+      <div class="err dirnote" style:padding-left="{8 + depth * 14}px" data-content>{got.error}</div>
+    {:else if got.truncated}
+      <div class="hint dirnote" style:padding-left="{8 + depth * 14}px" data-testid="dir-truncated">{t('snapshot.dirTruncated', { n: got.max })}</div>
+    {/if}
+  {/if}
 {/snippet}
 
 <div class="tools">
@@ -241,6 +265,13 @@
   <button class="link" onclick={() => setAll(true)} title={t('files.collapseAllTitle')}>{t('files.collapseAll')}</button>
   <button class="link" onclick={() => setAll(false)} title={t('files.expandAllTitle')}>{t('files.expandAll')}</button>
 </div>
+{#if snap.writable}
+  <div class="tools sub">
+    <label class="ign" title={t('snapshot.showIgnoredTitle')}>
+      <input type="checkbox" checked={snap.showIgnored} onchange={(e) => snap.setShowIgnored(e.currentTarget.checked)}
+             data-testid="show-ignored" />{t('snapshot.showIgnored')}</label>
+  </div>
+{/if}
 {#if snap.treeChanged}
   <div class="changed" role="status" data-testid="tree-changed">
     <span>{t('fs.treeChanged')}</span>
@@ -262,7 +293,7 @@
     {#if snap.tree && !files.length && !tree.kids.length}
       <div class="hint pad">{filter ? t('snapshot.noMatch') : t('snapshot.empty')}</div>
     {:else}
-      <TreeDir node={tree} {isClosed} {toggle} file={fileRow} draggable={snap.writable} />
+      <TreeDir node={tree} {isClosed} {toggle} file={fileRow} draggable={snap.writable} muted={mutedDir} after={dirNote} />
     {/if}
   </div>
 {/if}
@@ -302,6 +333,12 @@
   .file:hover { background: var(--panel); color: var(--fg); }
   .file.current { background: var(--panel); color: var(--fg); box-shadow: inset 2px 0 0 var(--accent); }
   .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file.ignored { color: var(--faint); }
+  .file.ignored .name { font-style: italic; }
+  .file.ignored.current { color: var(--muted); }
+  .dirnote { padding: 2px 8px; font-size: 12px; }
+  .ign { display: flex; gap: 5px; align-items: center; color: var(--muted); cursor: pointer; }
+  .ign input { width: auto; margin: 0; }
   .dirty { color: var(--warn); font-size: 10px; }
   .menu { position: fixed; z-index: 50; min-width: 220px; padding: 4px; background: var(--bg); border: 1px solid var(--border);
           border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .15); display: flex; flex-direction: column; }

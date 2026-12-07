@@ -30,8 +30,12 @@ export function isDir<T>(n: TreeNode<T>): n is DirNode<T> {
   return 'kids' in n;
 }
 
-/** The tree of items (files), plus folders with nothing listed in them (emptyDirs). */
-export function fileTree<T>(items: T[], pathOf: (item: T) => string, emptyDirs: string[] = []): DirNode<T> {
+/**
+ * The tree of items (files), plus folders with nothing listed in them (emptyDirs), which go after
+ * the files of the folder they are in; with merged, items being sorted by path, each goes where
+ * its files would be in that order instead.
+ */
+export function fileTree<T>(items: T[], pathOf: (item: T) => string, emptyDirs: string[] = [], merged = false): DirNode<T> {
   const root: DirNode<T> = { name: '', dir: '', kids: [] };
   const dirs = new Map<string, DirNode<T>>();
   const dirNode = (parts: string[]) => {
@@ -49,12 +53,15 @@ export function fileTree<T>(items: T[], pathOf: (item: T) => string, emptyDirs: 
     }
     return node;
   };
+  const sorted = merged ? [...emptyDirs].sort() : [];
+  let j = 0;
   for (const item of items) {
     const path = pathOf(item);
+    while (j < sorted.length && `${sorted[j]}/` < path) dirNode(sorted[j++].split('/'));
     const parts = path.split('/');
     dirNode(parts.slice(0, -1)).kids.push({ name: parts[parts.length - 1], path, item });
   }
-  for (const d of emptyDirs) dirNode(d.split('/'));
+  for (const d of merged ? sorted.slice(j) : emptyDirs) dirNode(d.split('/'));
   const compact = (node: DirNode<T>) => {
     for (const k of node.kids) {
       if (!isDir(k)) continue;

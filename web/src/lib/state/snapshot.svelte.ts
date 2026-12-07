@@ -1,9 +1,11 @@
 // Snapshot mode: the files of the working tree or of any commit, the one being viewed, and where
 // the comments about it sit in it. In the working tree, also the file operations, the file open
-// in the editor, and whether files changed on disk since they were read.
+// in the editor, whether files changed on disk since they were read, and "show ignored files":
+// the files git ignores listed too (muted), and the folders it ignores as a whole listed closed
+// and read one at a time when opened.
 import { api, ApiError } from '../api';
 import type { Prefs } from '../prefs';
-import { WORKTREE, type Anchors, type FileContent, type Revs, type TrashItem, type Tree, type Version } from '../types';
+import { WORKTREE, type Anchors, type DirListing, type FileContent, type Revs, type TrashItem, type Tree, type Version } from '../types';
 
 /**
  * The file open in the editor. hash is the file's when it was read or last saved (a save sends it
@@ -22,6 +24,13 @@ export interface Editing {
 export function parentOf(path: string): string {
   const i = path.lastIndexOf('/');
   return i < 0 ? '' : path.slice(0, i);
+}
+
+/** The folders a path is in, the outermost first. */
+export function foldersOf(path: string): string[] {
+  const out: string[] = [];
+  for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) out.push(path.slice(0, i));
+  return out;
 }
 
 /** A path with from (or the folder from) replaced by to; other paths as they are. */
@@ -47,6 +56,11 @@ export class SnapshotStore {
   render = $state(true);
   /** The preview runs the page's own scripts. */
   pageJS = $state(true);
+  /** "Show ignored files": the working tree's files git ignores are listed, read and written too. */
+  showIgnored = $state(false);
+  /** The folders git ignores that are open (not kept: they start closed), and what each holds. */
+  openDirs = $state.raw<Set<string>>(new Set());
+  dirs = $state.raw<Map<string, DirListing | { error: string } | null>>(new Map());
   /** The file in the editor (it stays there while other files are viewed), or null. */
   editing = $state<Editing | null>(null);
   dirty = $derived(!!this.editing && this.editing.text !== this.editing.saved);
@@ -105,6 +119,106 @@ export class SnapshotStore {
     this.selected = prefs.get('snapFile', '') || null;
     this.render = prefs.get('snapRender', '1') !== '0';
     this.pageJS = prefs.get('snapJS', '1') !== '0';
+    this.showIgnored = prefs.get('snapIgnored', '0') === '1';
+  }
+
+  /** Ignored files are asked for: shown, and in the working tree. */
+  get ig(): boolean {
+    return this.showIgnored && this.rev === '';
+  }
+
+  /** The files git ignores (shown) and the folders it ignores as a whole. */
+  private ignoredFiles = $derived(new Set(this.ig ? (this.tree?.ignored ?? []) : []));
+  ignoredDirs = $derived(new Set(this.ig ? (this.tree?.ignored_dirs ?? []) : []));
+  private listedFiles = $derived(new Set(this.tree?.files ?? []));
+
+  /** Whether a path is a folder git ignores as a whole, or in one: read only when opened. */
+  lazy(path: string): boolean {
+    if (!this.ignoredDirs.size) return false;
+    return this.ignoredDirs.has(path) || foldersOf(path).some((d) => this.ignoredDirs.has(d));
+  }
+
+  /** Whether a working-tree file or folder is one git ignores (shown muted). */
+  isIgnored(path: string): boolean {
+    return !this.listedFiles.has(path) && (this.ignoredFiles.has(path) || this.lazy(path));
+  }
+
+  /**
+   * Every file the tree lists: git's, and with ignored files shown the ignored ones and those of
+   * the ignored folders read, all in path order (see fileTree's merged).
+   */
+  allFiles = $derived.by(() => {
+    const files = this.tree?.files ?? [];
+    if (!this.ig) return files;
+    const out = [...files, ...this.ignoredFiles];
+    for (const [d, l] of this.dirs) if (l && 'files' in l && this.openDirs.has(d)) out.push(...l.files.filter((f) => !this.listedFiles.has(f)));
+    return out.sort();
+  });
+  /** The folders to show with nothing listed in them (yet). */
+  allDirs = $derived.by(() => {
+    const out = [...(this.tree?.dirs ?? []), ...this.ignoredDirs];
+    for (const [d, l] of this.dirs) if (l && 'dirs' in l && this.openDirs.has(d)) out.push(...l.dirs);
+    return out;
+  });
+
+  /** Whether the tree lists a file (so a link or a jump may open it). */
+  listed(path: string): boolean {
+    return this.listedFiles.has(path) || this.ignoredFiles.has(path) || this.lazy(path);
+  }
+
+  setShowIgnored(on: boolean) {
+    this.showIgnored = on;
+    this.prefs.set('snapIgnored', on ? '1' : null);
+    this.openDirs = new Set();
+    this.dirs = new Map();
+    void this.load();
+  }
+
+  /** Opens or closes a folder git ignores, reading it the first time it is opened. */
+  toggleDir(dir: string) {
+    const open = new Set(this.openDirs);
+    if (open.has(dir)) open.delete(dir);
+    else {
+      open.add(dir);
+      if (!this.dirs.has(dir)) void this.track(this.readDir(dir));
+    }
+    this.openDirs = open;
+  }
+
+  /** Closes every folder git ignores. */
+  closeDirs() {
+    this.openDirs = new Set();
+  }
+
+  /** Reads an ignored folder; what was read of it before stays shown meanwhile. */
+  private async readDir(dir: string): Promise<void> {
+    const seq = this.seq;
+    if (!this.dirs.has(dir)) this.dirs = new Map(this.dirs).set(dir, null);
+    let got: DirListing | { error: string };
+    try {
+      got = await api.dir(dir, true);
+    } catch (e) {
+      got = { error: (e as Error).message };
+    }
+    if (seq !== this.seq) return;
+    this.dirs = new Map(this.dirs).set(dir, got);
+  }
+
+  /**
+   * After the tree is read again: the open ignored folders are read again (what is in them may
+   * have changed too), and the ones on the way to the file shown are opened, so it shows.
+   */
+  private async readOpenDirs(): Promise<void> {
+    const seq = this.seq;
+    const open = new Set([...this.openDirs].filter((d) => this.lazy(d)));
+    if (this.selected && this.lazy(this.selected)) for (const d of foldersOf(this.selected)) if (this.lazy(d)) open.add(d);
+    this.openDirs = open;
+    this.dirs = new Map([...this.dirs].filter(([d]) => open.has(d)));
+    // Outer folders first: what is shown in them is read before what is shown in that.
+    for (const d of [...open].sort((a, b) => a.split('/').length - b.split('/').length)) {
+      if (seq !== this.seq) return;
+      await this.readDir(d);
+    }
   }
 
   setRender(on: boolean) {
@@ -182,7 +296,7 @@ export class SnapshotStore {
     this.loadingTree = true;
     this.treeError = null;
     try {
-      const tree = await api.tree(this.rev);
+      const tree = await api.tree(this.rev, this.ig);
       if (seq !== this.seq) return;
       this.tree = tree;
       // What was just read is what is on disk: no "changed" until a later poll says otherwise.
@@ -195,7 +309,13 @@ export class SnapshotStore {
     } finally {
       if (seq === this.seq) this.loadingTree = false;
     }
-    if (this.selected && this.tree.files.includes(this.selected)) await this.open(this.selected);
+    if (this.ig) await this.readOpenDirs();
+    else if (this.openDirs.size) {
+      this.openDirs = new Set();
+      this.dirs = new Map();
+    }
+    if (seq !== this.seq) return;
+    if (this.selected && this.listed(this.selected)) await this.open(this.selected);
     else {
       // The file isn't in this revision: nothing is selected, instead of waiting for it forever.
       this.selected = null;
@@ -215,7 +335,7 @@ export class SnapshotStore {
     this.loadingFile = true;
     this.fileError = null;
     try {
-      const content = await api.file(path, this.readRev);
+      const content = await api.file(path, this.readRev, this.ig);
       if (seq !== this.fileSeq) return;
       this.content = content;
       this.seen(content);
@@ -242,7 +362,7 @@ export class SnapshotStore {
     const seq = ++this.anchorSeq;
     let a: Anchors;
     try {
-      a = await api.anchors(c.path, this.readRev);
+      a = await api.anchors(c.path, this.readRev, this.ig);
     } catch {
       if (seq === this.anchorSeq && this.content === c) this.anchors = null;
       return;
@@ -273,7 +393,7 @@ export class SnapshotStore {
     const path = this.selected ?? undefined;
     const tree = this.tree.files.length <= BIG_TREE || this.polls++ % 5 === 0 ? '1' : undefined;
     return {
-      params: { tree, path },
+      params: { tree, path, ignored: this.ig ? '1' : undefined },
       done: (v) => {
         if (epoch !== this.epoch) return;
         if (v.tree !== undefined) this.diskTree = v.tree;
@@ -331,7 +451,7 @@ export class SnapshotStore {
     this.saveError = null;
     this.epoch++;
     try {
-      const fc = await api.save(e.path, e.crlf ? text.replace(/\n/g, '\r\n') : text, force ? '*' : e.hash);
+      const fc = await api.save(e.path, e.crlf ? text.replace(/\n/g, '\r\n') : text, force ? '*' : e.hash, this.ig);
       this.epoch++;
       const current = this.editing === e;
       if (current) {
@@ -397,18 +517,18 @@ export class SnapshotStore {
 
   /** Makes a new empty file and shows it (editShown opens it in the editor). */
   async createFile(path: string): Promise<void> {
-    const made = await this.op(() => api.createFile(path));
+    const made = await this.op(() => api.createFile(path, '', this.ig));
     await this.open(made.path);
   }
 
   async mkdir(path: string): Promise<void> {
-    await this.op(() => api.mkdir(path));
+    await this.op(() => api.mkdir(path, this.ig));
   }
 
   /** Renames or moves a file or folder; the file shown and the one in the editor go along. */
   async rename(from: string, to: string): Promise<void> {
     await this.op(async () => {
-      const r = await api.rename(from, to);
+      const r = await api.rename(from, to, this.ig);
       if (this.selected) {
         this.selected = movedPath(this.selected, from, r.path);
         this.prefs.set('snapFile', this.selected);
@@ -422,13 +542,13 @@ export class SnapshotStore {
     const from = this.clipboard;
     if (!from) return null;
     const name = from.slice(from.lastIndexOf('/') + 1);
-    const r = await this.op(() => api.copy(from, dir ? `${dir}/${name}` : name, true));
+    const r = await this.op(() => api.copy(from, dir ? `${dir}/${name}` : name, true, this.ig));
     return r.path;
   }
 
   /** Moves a file or folder to the trash; the editor lets go of a file in it. */
   async remove(path: string): Promise<void> {
-    await this.op(() => api.remove(path), true);
+    await this.op(() => api.remove(path, this.ig), true);
     if (this.editing && movedPath(this.editing.path, path, '\0') !== this.editing.path) this.stopEdit();
     await this.loadTrash();
   }
@@ -439,7 +559,7 @@ export class SnapshotStore {
 
   async restore(id: string): Promise<void> {
     try {
-      await this.op(() => api.restore(id), true);
+      await this.op(() => api.restore(id, this.ig), true);
     } finally {
       await this.loadTrash();
     }
@@ -450,14 +570,18 @@ export class SnapshotStore {
 const BIG_TREE = 5000;
 
 export interface VersionQuery {
-  params: { tree?: string; path?: string };
+  params: { tree?: string; path?: string; ignored?: string };
   done: (v: Version) => void;
 }
 
-/** Errors of file operations, by what the server's status says. */
-export type FsError = 'exists' | 'refused' | 'missing' | null;
+/**
+ * Errors of file operations, by what the server's status says, and for a refused path why: a
+ * secret-looking one, or one git ignores while ignored files aren't shown.
+ */
+export type FsError = 'exists' | 'refused' | 'refusedSecret' | 'refusedIgnored' | 'missing' | null;
 
 export function fsErrorKind(e: unknown): FsError {
   if (!(e instanceof ApiError)) return null;
-  return e.status === 409 ? 'exists' : e.status === 403 ? 'refused' : e.status === 404 ? 'missing' : null;
+  if (e.status === 403) return e.body.reason === 'secret' ? 'refusedSecret' : e.body.reason === 'ignored' ? 'refusedIgnored' : 'refused';
+  return e.status === 409 ? 'exists' : e.status === 404 ? 'missing' : null;
 }
