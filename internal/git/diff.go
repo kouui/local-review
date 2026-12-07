@@ -60,6 +60,8 @@ type FileDiff struct {
 	Path      *string `json:"path"`
 	Kind      string  `json:"kind"`
 	Test      bool    `json:"test"`
+	// Secret is set for a secret-looking file, whose lines are left out (Hunks is empty).
+	Secret bool `json:"secret,omitempty"`
 }
 
 var hunkRE = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$`)

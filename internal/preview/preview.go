@@ -8,6 +8,13 @@
 // nojs forbids the page's own scripts with a CSP that lets only the annotation script run, and
 // forbids any script in the other files it serves.
 //
+// What is served goes by the rule of which paths the Snapshot view shows (see
+// workspace/visible.go): never anything in .git or secret-looking, and files git ignores only
+// under rev "worktree+<key>" (IgnoredRev), which the UI uses while "show ignored files" is on.
+// The key is made when the server starts and only the UI is told it, so a page in the preview
+// can't reach ignored files unless the reviewer has shown them (and then only while this server
+// runs).
+//
 // Pages with their scripts and pages without them are on different origins: each mode has a
 // Server and a listener of its own, which serves only its mode. A page without scripts could
 // otherwise load one with them (in a frame, or a popup that keeps an opener) on its own origin,
@@ -24,6 +31,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -48,7 +56,19 @@ type Server struct {
 	Script []byte
 	// Origins are the UI's: the only pages that may frame a preview and talk to its script.
 	Origins []string
+	// IgnoredKey is the key of IgnoredRev; "" serves no ignored files at all.
+	IgnoredKey string
 }
+
+// NewKey makes a key for IgnoredRev.
+func NewKey() string {
+	var b [16]byte
+	rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+// IgnoredRev is the rev of the working tree with the files git ignores served too.
+func IgnoredRev(key string) string { return review.Worktree + "+" + key }
 
 var fullSHA = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
@@ -83,6 +103,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, rev, mode, rel := parts[0], parts[1], parts[2], parts[3]
+	ignored := s.IgnoredKey != "" && rev == IgnoredRev(s.IgnoredKey)
+	if ignored {
+		rev = review.Worktree
+	}
 	app := s.Hub.Get(id)
 	if app == nil || mode != s.Mode || (mode != "js" && mode != "nojs") || (rev != review.Worktree && !fullSHA.MatchString(rev)) {
 		notFound(w)
@@ -91,7 +115,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if rel == "" || strings.HasSuffix(rel, "/") {
 		rel += "index.html"
 	}
-	data, err := app.Repo.RawFile(rel, rev)
+	data, err := app.Repo.ShowIgnored(ignored).RawFile(rel, rev)
 	if err != nil {
 		notFound(w)
 		return

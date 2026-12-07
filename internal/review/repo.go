@@ -19,6 +19,23 @@ type Repo struct {
 	WS    workspace.Workspace
 	Git   *git.Repo
 	Store *Store
+	// showIgnored is the Snapshot view's "show ignored files", for one request (see
+	// ShowIgnored).
+	showIgnored bool
+}
+
+// ShowIgnored is the repo as one request sees it: with on, the files git ignores are listed, read
+// and written like the others (the Snapshot view's "show ignored files"). Either way nothing in
+// .git and nothing secret-looking is (see workspace/visible.go).
+func (r *Repo) ShowIgnored(on bool) *Repo {
+	c := *r
+	c.showIgnored = on
+	return &c
+}
+
+// rule is which working-tree paths this repo's requests may list, read and write.
+func (r *Repo) rule() workspace.Rule {
+	return workspace.Rule{WS: r.WS, ShowHidden: r.showIgnored}
 }
 
 // Open opens the worktree containing path.

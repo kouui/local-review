@@ -17,6 +17,7 @@ import (
 	"github.com/kouui/local-review/internal/anchor"
 	"github.com/kouui/local-review/internal/git"
 	"github.com/kouui/local-review/internal/textutil"
+	"github.com/kouui/local-review/internal/workspace"
 )
 
 // MaxFileSize is the largest file the snapshot viewer loads; bigger ones are listed but not shown.
@@ -25,13 +26,29 @@ const MaxFileSize = 2 << 20
 // Tree is the file list of a snapshot: the working tree (Rev "") or a commit. The working tree's
 // also lists its directories with no file in them (Dirs), which file operations make and the
 // file list alone can't show, and a fingerprint of both (Version), which tells the page when
-// files come and go on disk.
+// files come and go on disk. With ignored files shown (Repo.ShowIgnored), it also lists the files
+// git ignores (Ignored) and the folders git ignores as a whole (IgnoredDirs), without what is in
+// them: ListDir lists one such folder when it is opened. Nothing in .git and nothing
+// secret-looking is ever listed (see workspace/visible.go).
 type Tree struct {
-	Rev     string   `json:"rev"`
-	Commit  *string  `json:"commit"` // the commit Rev resolved to; nil for the working tree
-	Files   []string `json:"files"`
-	Dirs    []string `json:"dirs"`
-	Version string   `json:"version,omitempty"`
+	Rev         string   `json:"rev"`
+	Commit      *string  `json:"commit"` // the commit Rev resolved to; nil for the working tree
+	Files       []string `json:"files"`
+	Dirs        []string `json:"dirs"`
+	Ignored     []string `json:"ignored,omitempty"`
+	IgnoredDirs []string `json:"ignored_dirs,omitempty"`
+	Version     string   `json:"version,omitempty"`
+}
+
+// allowed keeps the paths Denied lets through: nothing in .git, nothing secret-looking.
+func allowed(paths []string) []string {
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if workspace.Denied(p) == nil {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // SnapshotTree lists the files at rev, or in the working tree when rev is "".
@@ -41,26 +58,87 @@ func (r *Repo) SnapshotTree(rev string) (*Tree, error) {
 		if err != nil {
 			return nil, err
 		}
+		files = allowed(files)
 		dirs, err := r.emptyDirs(files)
 		if err != nil {
 			return nil, err
 		}
+		t := &Tree{Files: files, Dirs: allowed(dirs)}
+		lists := [][]string{t.Files, t.Dirs}
+		if r.showIgnored {
+			ignored, ignoredDirs, err := r.WS.HiddenEntries()
+			if err != nil {
+				return nil, err
+			}
+			t.Ignored, t.IgnoredDirs = allowed(ignored), allowed(ignoredDirs)
+			lists = append(lists, t.Ignored, t.IgnoredDirs)
+		}
 		h := sha1.New()
-		for _, list := range [][]string{files, dirs} {
+		for _, list := range lists {
 			for _, f := range list {
 				h.Write([]byte(f))
 				h.Write([]byte{0})
 			}
 			h.Write([]byte{0})
 		}
-		return &Tree{Files: files, Dirs: dirs, Version: hex.EncodeToString(h.Sum(nil))}, nil
+		t.Version = hex.EncodeToString(h.Sum(nil))
+		return t, nil
 	}
 	files, err := r.Git.TreeFiles(rev)
 	if err != nil {
 		return nil, err
 	}
 	sha := r.Git.Rev(rev)
-	return &Tree{Rev: rev, Commit: &sha, Files: files, Dirs: []string{}}, nil
+	return &Tree{Rev: rev, Commit: &sha, Files: allowed(files), Dirs: []string{}}, nil
+}
+
+// MaxDirEntries is the most entries ListDir lists of one folder.
+const MaxDirEntries = 2000
+
+// DirListing is what one working-tree folder holds, for the Snapshot view's tree to show a folder
+// git ignores as a whole when it is opened: its files and folders (full paths, sorted), and
+// whether it has more entries than MaxDirEntries, of which only that many are listed.
+type DirListing struct {
+	Path      string   `json:"path"`
+	Files     []string `json:"files"`
+	Dirs      []string `json:"dirs"`
+	Truncated bool     `json:"truncated"`
+	Max       int      `json:"max"`
+}
+
+// ListDir lists one working-tree folder's entries, by the same rule as the tree: the folder and
+// each entry must be shown (see workspace.Rule), so ignored ones only with ignored files shown.
+// Only this one folder is read, and at most MaxDirEntries of its entries.
+func (r *Repo) ListDir(p string) (*DirListing, error) {
+	p, err := workspace.Clean(p)
+	if err != nil {
+		return nil, err
+	}
+	rule := r.rule()
+	entries, more, err := r.WS.ReadDir(p, MaxDirEntries, rule.Check)
+	if err != nil {
+		return nil, err
+	}
+	out := &DirListing{Path: p, Files: []string{}, Dirs: []string{}, Truncated: more, Max: MaxDirEntries}
+	var all []string
+	isDir := map[string]bool{}
+	for _, e := range entries {
+		q := p + "/" + e.Name
+		all = append(all, q)
+		isDir[q] = e.Dir
+	}
+	shown, err := rule.Filter(all)
+	if err != nil {
+		return nil, err
+	}
+	for _, q := range shown {
+		if isDir[q] {
+			out.Dirs = append(out.Dirs, q)
+		} else {
+			out.Files = append(out.Files, q)
+		}
+	}
+	return out, nil
 }
 
 // maxEmptyDirs caps how many directories emptyDirs lists, maxDirsRead how many it reads and
@@ -172,14 +250,19 @@ func IsBinary(data []byte) bool {
 }
 
 // readAt reads a file at a commit (a sha), or from the working tree when rev is "". Working-tree
-// reads go through the workspace, which refuses paths and symlinks that leave the worktree. Data
-// is nil, with the size, for a file bigger than MaxFileSize.
+// reads go through the workspace, which refuses paths and symlinks that leave the worktree, and
+// by the rule of which paths are shown (see workspace/visible.go): a file git ignores only with
+// ignored files shown. Nothing in .git or secret-looking is read at any revision. Data is nil,
+// with the size, for a file bigger than MaxFileSize.
 func (r *Repo) readAt(p, rev string) (data []byte, size int64, err error) {
 	if err := cleanPath(p); err != nil {
 		return nil, 0, err
 	}
+	if err := workspace.Denied(p); err != nil {
+		return nil, 0, err
+	}
 	if rev == "" {
-		data, size, err = r.WS.ReadFileLimit(p, MaxFileSize)
+		data, size, err = r.WS.ReadFileChecked(p, MaxFileSize, r.rule().Check)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, 0, fmt.Errorf("no such file: %s", p)
 		}
@@ -202,32 +285,26 @@ const MaxRawSize = 64 << 20
 var ErrNotServed = errors.New("not served")
 
 // RawFile reads a file for the HTML preview: at a commit (rev, a sha) or in the working tree
-// (rev Worktree). The preview serves what the Snapshot view lists: working-tree reads go through
-// the workspace, which refuses paths and symlinks that leave the worktree, and files git ignores
-// are left out (they may hold secrets, like .env); nothing under .git is served. Both hold for
-// where a symlink leads, too.
+// (rev Worktree). The preview serves what the Snapshot view lists, by the same rule (see
+// workspace/visible.go): working-tree reads go through the workspace, which refuses paths and
+// symlinks that leave the worktree; files git ignores are served only with ignored files shown
+// (they may hold secrets of any name); nothing under .git and nothing secret-looking is ever
+// served. All of it holds for where a symlink leads, too.
 func (r *Repo) RawFile(p, rev string) ([]byte, error) {
 	if err := cleanPath(p); err != nil {
 		return nil, err
 	}
-	if inGit(p) {
-		return nil, ErrNotServed
+	if err := workspace.Denied(p); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrNotServed, err)
 	}
 	var data []byte
 	var size int64
 	if rev == Worktree {
-		if r.Git.Ignored(p) {
-			return nil, ErrNotServed
-		}
-		// A symlink may lead elsewhere in the worktree: the same rules hold where it leads.
-		served := func(real string) error {
-			if real != p && (inGit(real) || r.Git.Ignored(real)) {
-				return ErrNotServed
-			}
-			return nil
-		}
 		var err error
-		if data, size, err = r.WS.ReadFileChecked(p, MaxRawSize, served); err != nil {
+		if data, size, err = r.WS.ReadFileChecked(p, MaxRawSize, r.rule().Check); err != nil {
+			if errors.Is(err, workspace.ErrGitDir) || errors.Is(err, workspace.ErrSecret) || errors.Is(err, workspace.ErrHidden) {
+				err = fmt.Errorf("%w: %w", ErrNotServed, err)
+			}
 			return nil, err
 		}
 	} else {
@@ -241,16 +318,6 @@ func (r *Repo) RawFile(p, rev string) ([]byte, error) {
 		return nil, fmt.Errorf("%s is too large to preview", p)
 	}
 	return data, nil
-}
-
-// inGit reports whether a path is in a .git directory (or is one).
-func inGit(p string) bool {
-	for _, seg := range strings.Split(p, "/") {
-		if strings.EqualFold(seg, ".git") {
-			return true
-		}
-	}
-	return false
 }
 
 // blobID is git's object id of a blob with this content.

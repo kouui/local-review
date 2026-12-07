@@ -24,7 +24,10 @@ import (
 // The Snapshot view's file operations on the working tree, and what they do to the comments: a
 // save moves the comments on the file to where their text is now, a rename or move takes them
 // along to the new path, and a delete leaves them outdated until the file is restored from the
-// trash. Paths are checked by the workspace (see workspace/fs.go).
+// trash. Paths are checked by the workspace (see workspace/fs.go), and by the rule of which paths
+// are shown (workspace/visible.go): every path an operation reads, writes, makes, moves or deletes,
+// as named and where its symlinks lead, must be one the Snapshot view shows (so a file git ignores
+// only with ignored files shown; nothing in .git or secret-looking ever).
 
 // ConflictError is returned by SaveFile when the file is not the one the editor opened: someone
 // else (the agent) changed it since. Hash is the blob id of the file as it is now.
@@ -111,8 +114,9 @@ func (r *Repo) SaveFile(p, ifMatch, text string) (*FileContent, error) {
 	if len(text) > MaxFileSize {
 		return nil, fmt.Errorf("%w (the limit is %d bytes)", ErrNotEditable, MaxFileSize)
 	}
+	check := r.rule().Check
 	err = r.Store.Modify(func(st *State) (bool, error) {
-		data, size, err := r.WS.ReadFileLimit(p, MaxFileSize)
+		data, size, err := r.WS.ReadFileChecked(p, MaxFileSize, check)
 		if err != nil {
 			return false, err
 		}
@@ -127,7 +131,7 @@ func (r *Repo) SaveFile(p, ifMatch, text string) (*FileContent, error) {
 		if !editableText(data) {
 			return false, ErrNotEditable
 		}
-		if err := r.WS.WriteFile(p, []byte(text)); err != nil {
+		if err := r.WS.WriteFile(p, []byte(text), check); err != nil {
 			return false, err
 		}
 		return r.reanchor(st, p, anchor.NewContent(text)), nil
@@ -149,7 +153,7 @@ func (r *Repo) CreateFile(p, text string) (string, error) {
 	if len(text) > MaxFileSize {
 		return "", fmt.Errorf("%w (the limit is %d bytes)", ErrNotEditable, MaxFileSize)
 	}
-	return p, r.WS.CreateFile(p, []byte(text))
+	return p, r.WS.CreateFile(p, []byte(text), r.rule().Check)
 }
 
 // Mkdir makes a working-tree folder (and the folders on the way).
@@ -158,7 +162,7 @@ func (r *Repo) Mkdir(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return p, r.WS.Mkdir(p)
+	return p, r.WS.Mkdir(p, r.rule().Check)
 }
 
 // Rename renames or moves a file or folder, and takes the comments on it (on what is in it) to
@@ -172,7 +176,7 @@ func (r *Repo) Rename(from, to string) (string, error) {
 		return "", err
 	}
 	err = r.Store.Modify(func(st *State) (bool, error) {
-		if err := r.WS.Rename(from, to); err != nil {
+		if err := r.WS.Rename(from, to, r.rule().Check); err != nil {
 			return false, err
 		}
 		changed := false
@@ -198,8 +202,9 @@ func (r *Repo) Copy(from, to string, rename bool) (string, error) {
 	if to, err = workspace.Clean(to); err != nil {
 		return "", err
 	}
+	check := r.rule().Check
 	if !rename {
-		return to, r.WS.Copy(from, to)
+		return to, r.WS.Copy(from, to, check)
 	}
 	dir, name := path.Split(to)
 	stem, ext := name, ""
@@ -216,7 +221,7 @@ func (r *Repo) Copy(from, to string, rename bool) (string, error) {
 		case n > 2:
 			try = dir + fmt.Sprintf("%s (copy %d)%s", stem, n-1, ext)
 		}
-		err := r.WS.Copy(from, try)
+		err := r.WS.Copy(from, try, check)
 		if !errors.Is(err, fs.ErrExist) {
 			return try, err
 		}
@@ -244,6 +249,10 @@ func (r *Repo) Delete(p string) (*TrashItem, error) {
 	if err != nil {
 		return nil, err
 	}
+	check := r.rule().Check
+	if err := check(p); err != nil {
+		return nil, err
+	}
 	fi, err := r.WS.Lstat(p)
 	if err != nil {
 		return nil, err
@@ -260,7 +269,7 @@ func (r *Repo) Delete(p string) (*TrashItem, error) {
 		err = os.WriteFile(filepath.Join(dir, "meta.json"), meta, 0o666)
 	}
 	if err == nil {
-		err = r.WS.MoveOut(p, filepath.Join(dir, "entry"))
+		err = r.WS.MoveOut(p, filepath.Join(dir, "entry"), check)
 	}
 	if err != nil {
 		// A complete copy whose original is partly removed stays in the trash, to be restored
@@ -297,7 +306,7 @@ func (r *Repo) Restore(id string) (*TrashItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := r.WS.MoveIn(filepath.Join(r.trashEntry(id), "entry"), item.Path); err != nil {
+	if err := r.WS.MoveIn(filepath.Join(r.trashEntry(id), "entry"), item.Path, r.rule().Check); err != nil {
 		return nil, err
 	}
 	return item, os.RemoveAll(r.trashEntry(id))
@@ -336,13 +345,14 @@ func (r *Repo) EmptyTrash(dryRun bool) (int, error) {
 }
 
 // FileVersion is what a working-tree file is now, for the page to tell that it changed on disk:
-// its blob id, its size when it is too large to read, "" when it can't be read (it is gone).
+// its blob id, its size when it is too large to read, "" when it can't be read (it is gone, or
+// not shown).
 func (r *Repo) FileVersion(p string) string {
 	p, err := workspace.Clean(p)
 	if err != nil {
 		return ""
 	}
-	data, size, err := r.WS.ReadFileLimit(p, MaxFileSize)
+	data, size, err := r.WS.ReadFileChecked(p, MaxFileSize, r.rule().Check)
 	switch {
 	case err != nil:
 		return ""

@@ -19,6 +19,9 @@ import (
 
 const ui = "http://127.0.0.1:7400"
 
+// testKey is the servers' key for the working tree with ignored files (IgnoredRev).
+const testKey = "0123456789abcdef0123456789abcdef"
+
 type env struct {
 	t *testing.T
 	// The servers of pages with their scripts and without.
@@ -46,9 +49,9 @@ func start(t *testing.T) *env {
 	}
 	h := hub.New()
 	h.Add(&hub.App{Repo: repo, Base: "main", Mode: "branch"})
-	srv := httptest.NewServer(&Server{Hub: h, Mode: "js", Script: []byte("/*annotate*/"), Origins: []string{ui}})
+	srv := httptest.NewServer(&Server{Hub: h, Mode: "js", Script: []byte("/*annotate*/"), Origins: []string{ui}, IgnoredKey: testKey})
 	t.Cleanup(srv.Close)
-	nojs := httptest.NewServer(&Server{Hub: h, Mode: "nojs", Script: []byte("/*annotate*/"), Origins: []string{ui}})
+	nojs := httptest.NewServer(&Server{Hub: h, Mode: "nojs", Script: []byte("/*annotate*/"), Origins: []string{ui}, IgnoredKey: testKey})
 	t.Cleanup(nojs.Close)
 	return &env{t: t, url: srv.URL, nojs: nojs.URL, fx: fx, head: fx.Git("rev-parse", "HEAD")}
 }
@@ -204,6 +207,74 @@ func TestServesNothingElse(t *testing.T) {
 	if err != nil || resp.StatusCode != 405 {
 		t.Fatalf("POST: %v %v", resp, err)
 	}
+}
+
+// Files git ignores are served only under IgnoredRev, with the server's key; nothing in .git and
+// nothing secret-looking is served under any rev, nor through a link.
+func TestServesIgnoredFilesOnlyWithTheKey(t *testing.T) {
+	e := start(t)
+	id := filepath.Base(e.fx.Dir)
+	e.fx.Write("site/cert.pem", "-----BEGIN PRIVATE KEY-----\n")
+	e.fx.Git("add", "site/cert.pem")
+	e.fx.Git("commit", "-qm", "a key")
+	head := e.fx.Git("rev-parse", "HEAD")
+	os.WriteFile(filepath.Join(e.fx.Dir, ".git", "info", "exclude"), []byte("build/\n*.log\n"), 0o644)
+	e.fx.Write("build/page.html", "<p>built</p>\n")
+	e.fx.Write("site/debug.log", "log\n")
+	e.fx.Write("site/id_rsa", "key\n")
+	if err := os.Symlink("../.env", filepath.Join(e.fx.Dir, "site", "to-env")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("debug.log", filepath.Join(e.fx.Dir, "site", "to-log")); err != nil {
+		t.Fatal(err)
+	}
+	with := "/" + id + "/" + IgnoredRev(testKey)
+	for _, p := range []string{"build/page.html", "site/debug.log", "site/to-log"} {
+		if code, _, _ := e.get("/" + id + "/worktree/js/" + p); code != 404 {
+			t.Errorf("%s without the key: %d", p, code)
+		}
+		if code, _, _ := e.get("/" + id + "/worktree+nope/js/" + p); code != 404 {
+			t.Errorf("%s with another key: %d", p, code)
+		}
+	}
+	if code, body, _ := e.get(with + "/js/site/debug.log"); code != 200 || body != "log\n" {
+		t.Fatalf("an ignored file with the key: %d %q", code, body)
+	}
+	if code, body, _ := e.get(with + "/nojs/site/to-log"); code != 200 || body != "log\n" {
+		t.Fatalf("a link to an ignored file with the key: %d %q", code, body)
+	}
+	if code, body, _ := e.get(with + "/nojs/build/page.html"); code != 200 || !strings.HasSuffix(body, "</script><p>built</p>\n") {
+		t.Fatalf("an ignored page with the key: %d %q", code, body)
+	}
+	if code, body, _ := e.get(with + "/js/Foo.kt"); code != 200 || body != testutil.FooV2 {
+		t.Fatalf("a file with the key: %d %q", code, body)
+	}
+	for _, p := range []string{"/worktree/js/.env", with + "/js/.env", with + "/js/site/to-env", "/worktree/js/site/to-env", with + "/js/site/id_rsa",
+		"/worktree/js/site/id_rsa", with + "/js/site/cert.pem", "/worktree/js/site/cert.pem", "/" + head + "/js/site/cert.pem", with + "/js/.git/config"} {
+		if !strings.HasPrefix(p, "/"+id) {
+			p = "/" + id + p
+		}
+		if code, body, _ := e.get(p); code != 404 || strings.Contains(body, "SECRET") || strings.Contains(body, "KEY") {
+			t.Errorf("%s: %d %q", p, code, body)
+		}
+	}
+	// A server without a key serves no ignored files under any rev.
+	h := hub.New()
+	h.Add(&hub.App{Repo: must(review.Open(e.fx.Dir)), Base: "main", Mode: "branch"})
+	keyless := httptest.NewServer(&Server{Hub: h, Mode: "js", Origins: []string{ui}})
+	t.Cleanup(keyless.Close)
+	for _, rev := range []string{"worktree+", IgnoredRev(testKey)} {
+		if code, _, _ := e.getFrom(keyless.URL, "/"+id+"/"+rev+"/js/site/debug.log"); code != 404 {
+			t.Errorf("keyless %s: %d", rev, code)
+		}
+	}
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
 }
 
 func TestHeadStart(t *testing.T) {

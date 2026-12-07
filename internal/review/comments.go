@@ -7,6 +7,7 @@ import (
 
 	"github.com/kouui/local-review/internal/anchor"
 	"github.com/kouui/local-review/internal/textutil"
+	"github.com/kouui/local-review/internal/workspace"
 )
 
 func strp(s string) *string { return &s }
@@ -14,8 +15,13 @@ func strp(s string) *string { return &s }
 // fileContent is a file's content where a location's target looks: at a commit (rev, a full
 // sha), or with rev Worktree the live content of branch: the working tree when that branch is
 // checked out (so uncommitted edits count), otherwise the branch's committed content. It is nil
-// when the file doesn't exist there.
+// when the file doesn't exist there, and for what is never read (in .git, secret-looking; see
+// workspace/visible.go). Whether git ignores it doesn't matter: a comment made while ignored files
+// were shown stays in place, and in the agent's list, when they are not.
 func (r *Repo) fileContent(branch, rev, path string) *anchor.Content {
+	if workspace.Denied(path) != nil {
+		return nil
+	}
 	var text string
 	var ok bool
 	switch {
@@ -33,8 +39,12 @@ func (r *Repo) fileContent(branch, rev, path string) *anchor.Content {
 	return anchor.NewContent(text)
 }
 
-// fileExists reports whether a file is there, without reading it (it may be big or binary).
+// fileExists reports whether a file is there, without reading it (it may be big or binary). What
+// is never read is never there (see fileContent).
 func (r *Repo) fileExists(branch, rev, path string) bool {
+	if workspace.Denied(path) != nil {
+		return false
+	}
 	switch {
 	case rev != Worktree:
 		_, _, ok, err := r.Git.RevFile(rev, path, 0)
@@ -61,6 +71,9 @@ func (r *Repo) locationFrom(data Data, branch string) (Location, error) {
 	path, ok := data["file"].(string)
 	if !ok {
 		return Location{}, errors.New("file must be a string")
+	}
+	if err := workspace.Denied(path); err != nil {
+		return Location{}, err
 	}
 	line, err := PyInt(data["line"])
 	if err != nil {
@@ -154,6 +167,9 @@ func (r *Repo) locationV2(data Data, branch string) (Location, error) {
 		return Location{}, errors.New("target.path must be a string")
 	}
 	if err := cleanPath(path); err != nil {
+		return Location{}, err
+	}
+	if err := workspace.Denied(path); err != nil {
 		return Location{}, err
 	}
 	t := &Target{Path: path, Rev: Worktree}

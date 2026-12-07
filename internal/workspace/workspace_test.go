@@ -91,7 +91,7 @@ func TestReadFileCheckedChecksTheFileRead(t *testing.T) {
 	ws := &gitWorkspace{repo: &git.Repo{Root: root}}
 	var saw []string
 	record := func(real string) error { saw = append(saw, real); return nil }
-	if data, _, err := ws.ReadFileChecked("dir/x.txt", 10, record); err != nil || string(data) != "x" || saw[0] != "secret/x.txt" {
+	if data, _, err := ws.ReadFileChecked("dir/x.txt", 10, record); err != nil || string(data) != "x" || saw[len(saw)-1] != "secret/x.txt" {
 		t.Fatalf("through a link: %q %v %v", data, err, saw)
 	}
 	no := errors.New("no")
@@ -105,7 +105,7 @@ func TestReadFileCheckedChecksTheFileRead(t *testing.T) {
 		return os.Symlink("b.txt", filepath.Join(root, "link"))
 	}
 	saw = nil
-	if data, _, err := ws.ReadFileChecked("link", 10, func(real string) error { saw = append(saw, real); return swap(real) }); err != nil || string(data) != "a" || saw[0] != "a.txt" {
+	if data, _, err := ws.ReadFileChecked("link", 10, func(real string) error { saw = append(saw, real); return swap(real) }); err != nil || string(data) != "a" || saw[len(saw)-1] != "a.txt" {
 		t.Fatalf("a swapped link: %q %v %v", data, err, saw)
 	}
 	// The file checked becomes a link to a secret after the check: it isn't followed.

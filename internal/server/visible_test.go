@@ -1,0 +1,372 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/kouui/local-review/internal/review"
+)
+
+// The rule of which paths are shown (workspace/visible.go) over HTTP: files git ignores are
+// listed, read and written only with ignored=1 (the Snapshot view's "show ignored files"), and
+// what is in .git or looks like a secret never is, with it or without, by its name or through a
+// symlink.
+
+// withIgnored is the standard fixture plus ignored files and folders, secret-looking files
+// (ignored, untracked, tracked) and links to both.
+func withIgnored(t *testing.T) *env {
+	t.Helper()
+	e := start(t)
+	root := e.repo.Root()
+	write := func(p, text string) {
+		t.Helper()
+		os.MkdirAll(filepath.Dir(filepath.Join(root, p)), 0o755)
+		if err := os.WriteFile(filepath.Join(root, p), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := gitIn(root, args...); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	write("config/prod.pem", "-----BEGIN PRIVATE KEY-----\ntracked\n")
+	git("add", "config/prod.pem")
+	git("commit", "-qm", "a tracked key")
+	write(".gitignore", "*.log\nnode_modules/\nbuild/\n.env\n")
+	write("debug.log", "ignored\n")
+	write("src/trace.log", "ignored too\n")
+	write("node_modules/top.js", "top\n")
+	write("node_modules/pkg/index.js", "pkg\n")
+	write("build/out.html", "<p>built</p>\n")
+	write(".env", "SECRET=1\n")
+	write(".env.example", "SECRET=\n")
+	write("certs/server.key", "key\n")
+	write("certs/readme.txt", "certs\n")
+	for name, target := range map[string]string{"alias.txt": ".env", "log-link": "debug.log", "nm-link": "node_modules", "certs-link": "certs"} {
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+	return e
+}
+
+func gitIn(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", append([]string{"-c", "core.quotePath=false"}, args...)...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func strs(v any) []string {
+	out := []string{}
+	list, _ := v.([]any)
+	for _, x := range list {
+		out = append(out, x.(string))
+	}
+	return out
+}
+
+func TestTreeListsIgnoredFilesOnlyWhenAsked(t *testing.T) {
+	e := withIgnored(t)
+	// Off: as before, the files git lists (tracked and untracked, not ignored), without the
+	// secret-looking ones, and nothing about ignored files.
+	lsFiles, err := gitIn(e.repo.Root(), "ls-files", "-co", "--exclude-standard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for _, p := range strings.Split(strings.TrimSpace(lsFiles), "\n") {
+		if p != "certs/server.key" && p != "config/prod.pem" {
+			want = append(want, p)
+		}
+	}
+	sort.Strings(want)
+	code, tree := e.get("/api/tree")
+	if code != 200 || !reflect.DeepEqual(strs(tree["files"]), want) {
+		t.Fatalf("off: %d %v; want %v", code, tree["files"], want)
+	}
+	if _, ok := tree["ignored"]; ok {
+		t.Fatalf("off lists ignored files: %v", tree)
+	}
+	if _, ok := tree["ignored_dirs"]; ok {
+		t.Fatalf("off lists ignored folders: %v", tree)
+	}
+	// On: the same files, plus ignored files one by one and ignored folders once, without what
+	// is in them; never .env.
+	code, on := e.get("/api/tree?ignored=1")
+	if code != 200 || !reflect.DeepEqual(strs(on["files"]), want) {
+		t.Fatalf("on: %d %v", code, on["files"])
+	}
+	if got := strs(on["ignored"]); !reflect.DeepEqual(got, []string{"debug.log", "src/trace.log"}) {
+		t.Fatalf("ignored files: %v", got)
+	}
+	if got := strs(on["ignored_dirs"]); !reflect.DeepEqual(got, []string{"build", "node_modules"}) {
+		t.Fatalf("ignored folders: %v", got)
+	}
+	if on["version"] == tree["version"] {
+		t.Fatal("the version doesn't change with ignored files listed")
+	}
+	// A commit's files leave out the secret-looking ones too.
+	if _, head := e.get("/api/tree?rev=HEAD"); !reflect.DeepEqual(strs(head["files"]), []string{"Foo.kt"}) {
+		t.Fatalf("HEAD: %v", head["files"])
+	}
+}
+
+func TestListDirReadsOneFolderUpToALimit(t *testing.T) {
+	e := withIgnored(t)
+	code, d := e.get("/api/dir?path=node_modules&ignored=1")
+	if code != 200 || !reflect.DeepEqual(strs(d["files"]), []string{"node_modules/top.js"}) ||
+		!reflect.DeepEqual(strs(d["dirs"]), []string{"node_modules/pkg"}) || d["truncated"] != false {
+		t.Fatalf("node_modules: %d %v", code, d)
+	}
+	if _, d := e.get("/api/dir?path=node_modules/pkg&ignored=1"); !reflect.DeepEqual(strs(d["files"]), []string{"node_modules/pkg/index.js"}) {
+		t.Fatalf("node_modules/pkg: %v", d)
+	}
+	// Without ignored files shown, an ignored folder isn't listed; a folder's secret-looking
+	// entries never are, nor is .git.
+	if code, v := e.get("/api/dir?path=node_modules"); code != 403 || v["reason"] != "ignored" {
+		t.Fatalf("off: %d %v", code, v)
+	}
+	for _, q := range []string{"", "&ignored=1"} {
+		if _, d := e.get("/api/dir?path=certs" + q); !reflect.DeepEqual(strs(d["files"]), []string{"certs/readme.txt"}) {
+			t.Fatalf("certs%s: %v", q, d)
+		}
+		if code, v := e.get("/api/dir?path=.git" + q); code != 403 || v["reason"] != "git" {
+			t.Fatalf(".git%s: %d %v", q, code, v)
+		}
+		if code, v := e.get("/api/dir?path=../" + q); code == 200 {
+			t.Fatalf("../%s: %d %v", q, code, v)
+		}
+	}
+	// A big folder: only so many entries are read, and the answer says there are more.
+	many := filepath.Join(e.repo.Root(), "node_modules", "many")
+	os.MkdirAll(many, 0o755)
+	for i := range review.MaxDirEntries + 5 {
+		os.WriteFile(filepath.Join(many, fmt.Sprintf("f%05d.js", i)), nil, 0o644)
+	}
+	code, d = e.get("/api/dir?path=node_modules/many&ignored=1")
+	if code != 200 || d["truncated"] != true || len(strs(d["files"])) != review.MaxDirEntries {
+		t.Fatalf("a big folder: %d truncated=%v %d files", code, d["truncated"], len(strs(d["files"])))
+	}
+	// The tree doesn't read ignored folders at all.
+	if _, on := e.get("/api/tree?ignored=1"); strings.Contains(fmt.Sprint(on), "many/") || strings.Contains(fmt.Sprint(on), "top.js") {
+		t.Fatalf("the tree lists what is in an ignored folder: %v", on)
+	}
+}
+
+func TestIgnoredFilesAreReadOnlyWhenShown(t *testing.T) {
+	e := withIgnored(t)
+	for _, p := range []string{"debug.log", "node_modules/top.js", "log-link"} {
+		if code, v := e.get("/api/file?path=" + p); code != 403 || v["reason"] != "ignored" {
+			t.Errorf("%s off: %d %v", p, code, v)
+		}
+		if code, v := e.get("/api/anchors?path=" + p); code != 403 {
+			t.Errorf("anchors %s off: %d %v", p, code, v)
+		}
+		code, f := e.get("/api/file?path=" + p + "&ignored=1")
+		if code != 200 || f["text"] == nil || f["editable"] != true {
+			t.Errorf("%s on: %d %v", p, code, f)
+		}
+		if code, _ := e.get("/api/anchors?path=" + p + "&ignored=1"); code != 200 {
+			t.Errorf("anchors %s on: %d", p, code)
+		}
+	}
+	// A folder reached through a link goes by where the link leads.
+	if code, v := e.get("/api/file?path=nm-link/top.js"); code != 403 || v["reason"] != "ignored" {
+		t.Errorf("nm-link/top.js off: %d %v", code, v)
+	}
+	if code, _ := e.get("/api/file?path=nm-link/top.js&ignored=1"); code != 200 {
+		t.Errorf("nm-link/top.js on: %d", code)
+	}
+	if code, f := e.get("/api/file?path=certs-link/readme.txt"); code != 200 || f["text"] != "certs\n" {
+		t.Errorf("certs-link/readme.txt: %d %v", code, f)
+	}
+	if code, v := e.get("/api/file?path=certs-link/server.key&ignored=1"); code != 403 || v["reason"] != "secret" {
+		t.Errorf("certs-link/server.key: %d %v", code, v)
+	}
+	if code, v := e.post("/api/fs/create", `{"path": "certs-link/new.txt", "text": "new\n"}`); code != 200 {
+		t.Errorf("create through certs-link: %d %v", code, v)
+	}
+	if code, v := e.post("/api/fs/create", `{"path": "nm-link/new.js", "text": "new\n"}`); code != 403 || v["reason"] != "ignored" {
+		t.Errorf("create through nm-link off: %d %v", code, v)
+	}
+	// The poll sees an ignored file only when it is shown.
+	if _, v := e.get("/api/version?path=debug.log"); v["file"] != "" {
+		t.Fatalf("version off: %v", v)
+	}
+	if _, v := e.get("/api/version?path=debug.log&ignored=1"); v["file"] == "" {
+		t.Fatalf("version on: %v", v)
+	}
+	// A comment on an ignored file, once it is shown.
+	code, c := e.post("/api/comments", `{"body": "why?", "target": {"path": "debug.log", "rev": "worktree"}, "selector": {"type": "lines", "line": 1}}`)
+	if code != 200 || c["id"] == nil {
+		t.Fatalf("comment on an ignored file: %d %v", code, c)
+	}
+}
+
+func TestSecretFilesAreNeverReadOrListed(t *testing.T) {
+	e := withIgnored(t)
+	for _, q := range []string{"", "&ignored=1"} {
+		for _, p := range []string{".env", "alias.txt", "certs/server.key", "config/prod.pem", "CONFIG/../config/prod.pem", ".ENV"} {
+			if code, v := e.get("/api/file?path=" + p + q); code == 200 || strings.Contains(fmt.Sprint(v), "SECRET") || strings.Contains(fmt.Sprint(v), "PRIVATE") {
+				t.Errorf("file %s%s: %d %v", p, q, code, v)
+			}
+			if code, _ := e.get("/api/anchors?path=" + p + q); code == 200 {
+				t.Errorf("anchors %s%s: %d", p, q, code)
+			}
+		}
+		if code, v := e.get("/api/file?path=config/prod.pem&rev=HEAD" + q); code != 403 || v["reason"] != "secret" {
+			t.Errorf("a tracked key at HEAD%s: %d %v", q, code, v)
+		}
+		if code, v := e.get("/api/file?path=.git/config" + q); code != 403 || v["reason"] != "git" {
+			t.Errorf(".git/config%s: %d %v", q, code, v)
+		}
+		if _, v := e.get("/api/version?path=.env" + q); v["file"] != "" {
+			t.Errorf("version .env%s: %v", q, v)
+		}
+		if _, tree := e.get("/api/tree?rev=" + q); strings.Contains(fmt.Sprint(tree), ".env ") || strings.Contains(fmt.Sprint(tree), "server.key") ||
+			strings.Contains(fmt.Sprint(tree), "prod.pem") {
+			t.Errorf("tree%s lists a secret: %v", q, tree)
+		}
+	}
+	// A template is not a secret.
+	if code, f := e.get("/api/file?path=.env.example"); code != 200 || f["text"] != "SECRET=\n" {
+		t.Fatalf(".env.example: %d %v", code, f)
+	}
+	// No comment on one either.
+	for _, p := range []string{".env", "config/prod.pem"} {
+		if code, v := e.post("/api/comments", `{"body": "x", "target": {"path": "`+p+`"}, "selector": {"type": "lines", "line": 1}}`); code != 403 {
+			t.Errorf("comment on %s: %d %v", p, code, v)
+		}
+	}
+}
+
+func TestWritesGoByTheSameRule(t *testing.T) {
+	e := withIgnored(t)
+	root := e.repo.Root()
+	e.get("/api/comments") // the state's lock file is made by the first read
+	before := disk(t, root)
+	refused := func(what, reason string) func(int, map[string]any) {
+		return func(code int, v map[string]any) {
+			t.Helper()
+			if code != 403 || v["reason"] != reason {
+				t.Errorf("%s: %d %v; want 403 %s", what, code, v, reason)
+			}
+		}
+	}
+	for _, on := range []bool{false, true} {
+		ig := fmt.Sprintf(`, "ignored": %v`, on)
+		for _, p := range []string{".env", "x/id_rsa", "a.pem", "certs/server.key", ".env.local", "keys.p12/x"} {
+			refused("create "+p, "secret")(e.post("/api/fs/create", `{"path": "`+p+`"`+ig+`}`))
+			refused("mkdir "+p, "secret")(e.post("/api/fs/mkdir", `{"path": "`+p+`"`+ig+`}`))
+			refused("rename to "+p, "secret")(e.post("/api/fs/rename", `{"from": "Foo.kt", "to": "`+p+`"`+ig+`}`))
+			refused("copy to "+p, "secret")(e.post("/api/fs/copy", `{"from": "Foo.kt", "to": "`+p+`"`+ig+`}`))
+		}
+		for _, p := range []string{".env", "certs/server.key", "config/prod.pem"} {
+			refused("rename "+p, "secret")(e.post("/api/fs/rename", `{"from": "`+p+`", "to": "moved"`+ig+`}`))
+			refused("copy "+p, "secret")(e.post("/api/fs/copy", `{"from": "`+p+`", "to": "copied"`+ig+`}`))
+			refused("delete "+p, "secret")(e.post("/api/fs/delete", `{"path": "`+p+`"`+ig+`}`))
+		}
+		for _, p := range []string{".env", "alias.txt", "config/prod.pem"} {
+			code, _, _ := e.do("PUT", "/api/file", `{"path": "`+p+`", "text": "pwned"`+ig+`}`, map[string]string{"X-Local-Review": "1", "If-Match": "*"})
+			if code != 403 {
+				t.Errorf("save %s (ignored %v): %d", p, on, code)
+			}
+		}
+		refused("create in .git", "git")(e.post("/api/fs/create", `{"path": ".git/x"`+ig+`}`))
+	}
+	// Ignored files: refused while they aren't shown.
+	refused("save debug.log", "ignored")(e.do2("PUT", `{"path": "debug.log", "text": "x"}`))
+	refused("save through log-link", "ignored")(e.do2("PUT", `{"path": "log-link", "text": "x"}`))
+	refused("create new.log", "ignored")(e.post("/api/fs/create", `{"path": "new.log"}`))
+	refused("rename to x.log", "ignored")(e.post("/api/fs/rename", `{"from": "Foo.kt", "to": "x.log"}`))
+	refused("delete node_modules/top.js", "ignored")(e.post("/api/fs/delete", `{"path": "node_modules/top.js"}`))
+	refused("create in node_modules", "ignored")(e.post("/api/fs/create", `{"path": "node_modules/x.js"}`))
+	if diff := diskChanges(before, disk(t, root)); len(diff) > 0 {
+		t.Fatalf("refused operations changed the disk: %v", diff)
+	}
+
+	// Shown, they are written like any file.
+	if code, v := e.do2("PUT", `{"path": "debug.log", "text": "edited\n", "ignored": true}`); code != 200 || v["text"] != "edited\n" {
+		t.Fatalf("save debug.log: %d %v", code, v)
+	}
+	for _, op := range []struct{ path, body string }{
+		{"create", `{"path": "node_modules/new.js", "text": "new\n", "ignored": true}`},
+		{"rename", `{"from": "node_modules/top.js", "to": "node_modules/pkg/top.js", "ignored": true}`},
+		{"copy", `{"from": "certs", "to": "certs2", "ignored": true}`},
+	} {
+		if code, v := e.post("/api/fs/"+op.path, op.body); code != 200 {
+			t.Fatalf("%s: %d %v", op.path, code, v)
+		}
+	}
+	code, item := e.post("/api/fs/delete", `{"path": "node_modules/new.js", "ignored": true}`)
+	if code != 200 {
+		t.Fatalf("delete: %d %v", code, item)
+	}
+	// Restoring an ignored file asks for ignored files too.
+	refused("restore off", "ignored")(e.post("/api/fs/restore", js(map[string]any{"id": item["id"]})))
+	if code, v := e.post("/api/fs/restore", js(map[string]any{"id": item["id"], "ignored": true})); code != 200 {
+		t.Fatalf("restore: %d %v", code, v)
+	}
+	after := disk(t, root)
+	for p, want := range map[string]string{"debug.log": "edited\n", "node_modules/new.js": "new\n", "node_modules/pkg/top.js": "top\n",
+		"certs2/readme.txt": "certs\n"} {
+		if after[p] != want {
+			t.Errorf("%s: %q", p, after[p])
+		}
+	}
+	// A folder is copied without its secret-looking files.
+	if _, ok := after["certs2/server.key"]; ok {
+		t.Fatal("a folder's copy has its key")
+	}
+}
+
+func TestDiffShowsNoIgnoredFilesAndNoSecretLines(t *testing.T) {
+	e := withIgnored(t)
+	os.WriteFile(filepath.Join(e.repo.Root(), "config/prod.pem"), []byte("-----BEGIN PRIVATE KEY-----\nchanged\n"), 0o644)
+	for _, mode := range []string{"working", "branch"} {
+		code, view := e.get("/api/diff?mode=" + mode)
+		if code != 200 {
+			t.Fatalf("%s: %d %v", mode, code, view)
+		}
+		var paths []string
+		for _, f := range view["files"].([]any) {
+			f := f.(map[string]any)
+			paths = append(paths, f["path"].(string))
+			if f["path"] == "config/prod.pem" && (f["secret"] != true || len(f["hunks"].([]any)) != 0) {
+				t.Errorf("%s: the key's lines are shown: %v", mode, f)
+			}
+		}
+		for _, p := range []string{"debug.log", "node_modules/top.js", ".env", "src/trace.log"} {
+			for _, q := range paths {
+				if q == p {
+					t.Errorf("%s lists %s", mode, p)
+				}
+			}
+		}
+		if strings.Contains(fmt.Sprint(view), "PRIVATE") || strings.Contains(fmt.Sprint(view), "changed") {
+			t.Errorf("%s shows a secret's text", mode)
+		}
+		if !strings.Contains(strings.Join(paths, " "), "config/prod.pem") {
+			t.Errorf("%s doesn't list the changed key at all: %v", mode, paths)
+		}
+	}
+}
+
+// do2 sends a save with If-Match: *.
+func (e *env) do2(method, body string) (int, map[string]any) {
+	e.t.Helper()
+	code, b, _ := e.do(method, "/api/file", body, map[string]string{"X-Local-Review": "1", "If-Match": "*"})
+	var v map[string]any
+	json.Unmarshal([]byte(b), &v)
+	return code, v
+}

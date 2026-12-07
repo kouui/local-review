@@ -309,7 +309,8 @@ func (c *cli) serve(repo *review.Repo, a *args) error {
 	}
 	origin := func(l net.Listener) string { return fmt.Sprintf("http://127.0.0.1:%d", l.Addr().(*net.TCPAddr).Port) }
 	ui := server.New(h, localreview.Assets)
-	ui.Preview, ui.PreviewNoJS = origin(plns[0]), origin(plns[1])
+	key := preview.NewKey()
+	ui.Preview, ui.PreviewNoJS, ui.PreviewIgnored = origin(plns[0]), origin(plns[1]), preview.IgnoredRev(key)
 	script, _ := fs.ReadFile(localreview.Assets, "assets/annotate.js")
 	origins := []string{fmt.Sprintf("http://127.0.0.1:%d", addr.Port), fmt.Sprintf("http://localhost:%d", addr.Port)}
 	if dev := os.Getenv("LOCAL_REVIEW_UI_ORIGIN"); dev != "" {
@@ -317,8 +318,8 @@ func (c *cli) serve(repo *review.Repo, a *args) error {
 	}
 	servers := []*http.Server{
 		{Handler: ui, ReadHeaderTimeout: 10 * time.Second},
-		{Handler: &preview.Server{Hub: h, Mode: "js", Script: script, Origins: origins}, ReadHeaderTimeout: 10 * time.Second},
-		{Handler: &preview.Server{Hub: h, Mode: "nojs", Script: script, Origins: origins}, ReadHeaderTimeout: 10 * time.Second},
+		{Handler: &preview.Server{Hub: h, Mode: "js", Script: script, Origins: origins, IgnoredKey: key}, ReadHeaderTimeout: 10 * time.Second},
+		{Handler: &preview.Server{Hub: h, Mode: "nojs", Script: script, Origins: origins, IgnoredKey: key}, ReadHeaderTimeout: 10 * time.Second},
 	}
 	if c.ready != nil {
 		c.ready(addr.String())
