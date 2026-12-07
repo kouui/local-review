@@ -1,0 +1,304 @@
+{
+ "about": "Cases of the rule that finds the element an html-element selector is about (internal/anchor/locate.go), checked against the server's code (locate_test.go) and the annotation script's (web/tests/locate.test.ts). In locate, elements are a page's elements in order, each with its path, tag and fingerprint; at is the index of the element the stored path leads to (null: none); expect is the index of the element found (null: none).",
+ "sameText": [
+  {
+   "stored": "Enter the bill below.",
+   "now": "Enter the bill below.",
+   "same": true
+  },
+  {
+   "stored": "Hello world .",
+   "now": "Hello world.",
+   "same": true
+  },
+  {
+   "stored": "Hello world",
+   "now": "Hello  world",
+   "same": true
+  },
+  {
+   "stored": "a\u00a0b\u0085c\u3000d",
+   "now": "a b c d",
+   "same": true
+  },
+  {
+   "stored": "a\ufeffb",
+   "now": "ab",
+   "same": false
+  },
+  {
+   "stored": "Enter the bill below.",
+   "now": "Enter the bill below. Then the tip.",
+   "same": false
+  },
+  {
+   "stored": "ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab",
+   "now": "abababababababababababababababababababababababababababababababababababababababab",
+   "same": true
+  },
+  {
+   "stored": "ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab a",
+   "now": "abababababababababababababababababababababababababababababababababababababababab",
+   "same": false
+  },
+  {
+   "stored": "\ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 ",
+   "now": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00",
+   "same": true
+  },
+  {
+   "stored": "\ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00 \ud83d\ude00",
+   "now": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00",
+   "same": false
+  },
+  {
+   "stored": "",
+   "now": "",
+   "same": true
+  },
+  {
+   "stored": "",
+   "now": "x",
+   "same": false
+  }
+ ],
+ "locate": [
+  {
+   "name": "the element at the path, while it has the tag and text",
+   "want": {
+    "css": "body > p:nth-of-type(2)",
+    "tag": "p",
+    "text": "Second."
+   },
+   "elements": [
+    {
+     "css": "body > p:nth-of-type(1)",
+     "tag": "p",
+     "text": "First."
+    },
+    {
+     "css": "body > p:nth-of-type(2)",
+     "tag": "p",
+     "text": "Second."
+    }
+   ],
+   "at": 1,
+   "expect": 1
+  },
+  {
+   "name": "a script put a paragraph first: the path leads to it, the text to the paragraph meant",
+   "want": {
+    "css": "body > main > p:nth-of-type(1)",
+    "tag": "p",
+    "text": "Keep the receipt."
+   },
+   "elements": [
+    {
+     "css": "body > main",
+     "tag": "main",
+     "text": "Added by the page script. Keep the receipt. Tip what you like."
+    },
+    {
+     "css": "body > main > p:nth-of-type(1)",
+     "tag": "p",
+     "text": "Added by the page script."
+    },
+    {
+     "css": "body > main > p:nth-of-type(2)",
+     "tag": "p",
+     "text": "Keep the receipt."
+    },
+    {
+     "css": "body > main > p:nth-of-type(3)",
+     "tag": "p",
+     "text": "Tip what you like."
+    }
+   ],
+   "at": 1,
+   "expect": 2
+  },
+  {
+   "name": "the element at the path wins over one alike elsewhere",
+   "want": {
+    "css": "body > section:nth-of-type(2) > p",
+    "tag": "p",
+    "text": "Same."
+   },
+   "elements": [
+    {
+     "css": "body > section:nth-of-type(1) > p",
+     "tag": "p",
+     "text": "Same."
+    },
+    {
+     "css": "body > section:nth-of-type(2) > p",
+     "tag": "p",
+     "text": "Same."
+    }
+   ],
+   "at": 1,
+   "expect": 1
+  },
+  {
+   "name": "of elements alike, the one whose path is most like the stored one",
+   "want": {
+    "css": "body > main > section > p:nth-of-type(1)",
+    "tag": "p",
+    "text": "Same."
+   },
+   "elements": [
+    {
+     "css": "body > header > p",
+     "tag": "p",
+     "text": "Same."
+    },
+    {
+     "css": "body > main > section > p:nth-of-type(1)",
+     "tag": "p",
+     "text": "New."
+    },
+    {
+     "css": "body > main > section > p:nth-of-type(2)",
+     "tag": "p",
+     "text": "Same."
+    }
+   ],
+   "at": 1,
+   "expect": 2
+  },
+  {
+   "name": "of elements equally like it, the first",
+   "want": {
+    "css": "body > div:nth-of-type(3) > p",
+    "tag": "p",
+    "text": "Same."
+   },
+   "elements": [
+    {
+     "css": "body > div:nth-of-type(1) > p",
+     "tag": "p",
+     "text": "Same."
+    },
+    {
+     "css": "body > div:nth-of-type(2) > p",
+     "tag": "p",
+     "text": "Same."
+    }
+   ],
+   "at": null,
+   "expect": 0
+  },
+  {
+   "name": "the path leads nowhere: found by the tag and text",
+   "want": {
+    "css": "#gone > p",
+    "tag": "p",
+    "text": "Here."
+   },
+   "elements": [
+    {
+     "css": "body > p",
+     "tag": "p",
+     "text": "Here."
+    }
+   ],
+   "at": null,
+   "expect": 0
+  },
+  {
+   "name": "the same text in another tag is not it",
+   "want": {
+    "css": "body > p",
+    "tag": "p",
+    "text": "Title"
+   },
+   "elements": [
+    {
+     "css": "body > h1",
+     "tag": "h1",
+     "text": "Title"
+    },
+    {
+     "css": "body > p",
+     "tag": "p",
+     "text": "Other"
+    }
+   ],
+   "at": 1,
+   "expect": null
+  },
+  {
+   "name": "gone from the page: none, not what its path leads to",
+   "want": {
+    "css": "body > p:nth-of-type(1)",
+    "tag": "p",
+    "text": "Removed."
+   },
+   "elements": [
+    {
+     "css": "body > p:nth-of-type(1)",
+     "tag": "p",
+     "text": "Kept."
+    }
+   ],
+   "at": 0,
+   "expect": null
+  },
+  {
+   "name": "tags in any case, text with whitespace aside",
+   "want": {
+    "css": "body > p",
+    "tag": "P",
+    "text": "Hello world ."
+   },
+   "elements": [
+    {
+     "css": "body > p",
+     "tag": "p",
+     "text": "Hello world."
+    }
+   ],
+   "at": 0,
+   "expect": 0
+  },
+  {
+   "name": "an old fingerprint cut short still finds the element",
+   "want": {
+    "css": "body > p",
+    "tag": "p",
+    "text": "ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab ab"
+   },
+   "elements": [
+    {
+     "css": "body > div > p",
+     "tag": "p",
+     "text": "abababababababababababababababababababababababababababababababababababababababab"
+    }
+   ],
+   "at": null,
+   "expect": 0
+  },
+  {
+   "name": "an element without text, by its tag and (empty) text",
+   "want": {
+    "css": "body > div:nth-of-type(2)",
+    "tag": "div",
+    "text": ""
+   },
+   "elements": [
+    {
+     "css": "body > div:nth-of-type(1)",
+     "tag": "div",
+     "text": "Inserted."
+    },
+    {
+     "css": "body > div:nth-of-type(2)",
+     "tag": "div",
+     "text": ""
+    }
+   ],
+   "at": 0,
+   "expect": 1
+  }
+ ]
+}

@@ -697,31 +697,15 @@ func (p *page) element(n *html.Node) *Element {
 
 func isSpace(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' }
 
-// findElement finds an element selector in a page: the element its path points to while that has
-// the same tag and text; else the element with that tag and text (the one whose path is most like
-// the old one, when there are several), which follows an element that moved or whose attributes
-// changed; else, when its text changed, the fallback quote.
+// findElement finds an element selector in a page: the element as the locating rule finds it
+// (see locate.go), which follows an element that moved or whose attributes changed; else, when
+// its text changed, the fallback quote.
 func (p *page) findElement(e *Element) (Found, bool) {
-	at := func(n *html.Node) (Found, bool) {
+	if n, ok := locateElement(e, p.query(e.CSS), p.order,
+		func(n *html.Node) string { return n.Data }, p.fingerprint, p.cssPath); ok {
 		s := p.at[n]
 		start, end := p.lines(s)
 		return Found{Start: start, End: end, From: s.from, To: s.to, CSS: p.cssPath(n)}, true
-	}
-	if n := p.query(e.CSS); n != nil && strings.EqualFold(n.Data, e.Tag) && sameText(e.Text, p.fingerprint(n)) {
-		return at(n)
-	}
-	var best *html.Node
-	bestScore := -1
-	for _, n := range p.order {
-		if !strings.EqualFold(n.Data, e.Tag) || !sameText(e.Text, p.fingerprint(n)) {
-			continue
-		}
-		if score := commonPrefix(p.cssPath(n), e.CSS); score > bestScore {
-			best, bestScore = n, score
-		}
-	}
-	if best != nil {
-		return at(best)
 	}
 	if from, to, ok := FindQuote(p.src, e.Fallback); ok {
 		start, end := p.lines(span{from, to})
@@ -729,19 +713,6 @@ func (p *page) findElement(e *Element) (Found, bool) {
 	}
 	return Found{}, false
 }
-
-// sameText reports whether a stored fingerprint is an element's now: the same text, whitespace
-// aside. Fingerprints made before whitespace was counted over the whole element have a space
-// where a tag was ("Hello world ." for "Hello <b>world</b>."), and so may stop sooner when cut.
-func sameText(stored, now string) bool {
-	if stored == now {
-		return true
-	}
-	a, b := noSpace(stored), noSpace(now)
-	return a == b || (utf8.RuneCountInString(stored) == FingerprintLen && strings.HasPrefix(b, a))
-}
-
-func noSpace(s string) string { return strings.Join(strings.Fields(s), "") }
 
 // PageQuote turns a quote of a page's text, as the browser shows it (selected on the rendered
 // page), into the quote of its source in the HTML file.
