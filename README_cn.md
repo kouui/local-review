@@ -31,14 +31,15 @@ local-review serve --base main    # 不加 --base 时以 origin/HEAD 为基准
 把下面这段贴进 `CLAUDE.md`（或 `AGENTS.md`；任何能跑 shell 命令的 agent 都能照做）：
 
 ```markdown
-我在 local-review 里 review 你的改动，讨论只由我来解决。请让 `local-review watch`
-一直在后台运行；它每打印一行，就说明我在等你：
+我在 local-review 里 review 你的改动，讨论只由我来解决。请在后台运行 `local-review watch --once`，
+不要放在前台（它会阻塞你，直到我发来内容或命令超时）。它打印一行并退出时，
+先在后台重新启动它（这样我在此期间发的内容不会漏掉），再处理：
 - 有新的 review 或回复：运行 `local-review list`，修改代码，并用
   `local-review reply <id> -m "..."` 回复每一条评论（改了代码就加 --addressed）。
 - 有聊天消息：运行 `local-review chat`，用 `local-review chat -m "..."` 回答。
 ```
 
-用 Claude Code 的话，再把下面的 hook 加进 `.claude/settings.json`：之后你发的每条 prompt 都会附带一条提醒，列出未处理的评论和未回答的聊天消息（没有待处理的内容、或不在仓库里时，这条命令什么也不输出）。
+用 Claude Code 的话，也可以把下面的 hook 加进 `.claude/settings.json`，让你发的每条 prompt 都附带一条提醒，说明有什么在等 agent 处理：
 
 ```json
 {"hooks": {"UserPromptSubmit": [
@@ -49,7 +50,7 @@ local-review serve --base main    # 不加 --base 时以 origin/HEAD 为基准
 ## 工作原理
 
 1. **你** 在浏览器里评论并提交，或者在聊天里提问。这些都写进仓库 git 目录下的一个状态文件。
-2. **agent** 从 `local-review watch` 得知有新内容，用 `local-review list` 或 `local-review chat` 读取，改代码，再用 `local-review reply` 或 `local-review chat -m` 回复。
+2. **agent** 在后台运行 `local-review watch --once`，它一退出 agent 就知道有新内容，用 `local-review list` 或 `local-review chat` 读取，改代码，再用 `local-review reply` 或 `local-review chat -m` 回复。
 3. **页面** 几秒内就显示出回复。你可以解决讨论，也可以继续回复，把它打回给 agent。
 
 ## 功能
@@ -71,7 +72,7 @@ local-review serve --base main    # 不加 --base 时以 origin/HEAD 为基准
 | 命令 | 作用 |
 |---|---|
 | `local-review serve --base main --no-open` | 为当前 worktree 提供 review 页面（`serve` 是默认命令） |
-| `local-review watch --once` | 每有 review 提交、回复或聊天消息就打印一行（`--once`：收到第一条就退出） |
+| `local-review watch --once` | 每有 review 提交、回复或聊天消息就打印一行（`--once`：收到第一条就退出；agent 在后台运行它，退出后再重新启动） |
 | `local-review list --all --json` | 以 Markdown 或 JSON（[schema](docs/schema/comments-v2.schema.json)）列出未处理的评论；`--all` 连已回复的也列出 |
 | `local-review reply <id> --addressed -m "Fixed"` | 回复评论；`--addressed`：已改代码；不带 `-m` 时从 stdin 读 |
 | `local-review chat -m "..." --suggest "Add a test"` | 回答聊天（`-m -` 从 stdin 读）；不带 `-m` 时打印聊天记录；`--working`：表示正在处理 |
