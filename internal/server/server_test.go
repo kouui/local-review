@@ -374,3 +374,64 @@ func TestSnapshotRoutes(t *testing.T) {
 		}
 	}
 }
+
+// The archive is read-only over HTTP: what each clean archived, grouped and placed where it was.
+func TestArchive(t *testing.T) {
+	e := start(t)
+	id := filepath.Base(e.repo.Root())
+	for _, p := range []string{"/api/archive", "/w/" + id + "/api/archive"} {
+		if code, v := e.get(p); code != 200 || len(v["cleans"].([]any)) != 0 {
+			t.Fatalf("%s without an archive: %d %v", p, code, v)
+		}
+	}
+	if _, err := os.Stat(e.repo.Store.ArchivePath()); err == nil {
+		t.Fatal("reading a missing archive made one")
+	}
+
+	_, c := e.post("/api/comments", `{"file": "Foo.kt", "side": "new", "line": 6, "body": "Why 42?"}`)
+	e.post("/api/submit", `{}`)
+	e.post("/api/comments/"+c["id"].(string)+"/status", `{"status": "resolved"}`)
+	e.post("/api/chat", `{"body": "And line 2?", "ref": {"file": "Foo.kt", "side": "new", "line": 2}}`)
+	if _, err := e.repo.PostAgentChat("It returns 1.", "agent", []string{"Name it"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.repo.Clean(review.CleanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(e.repo.Store.ArchivePath())
+	code, v := e.get("/w/" + id + "/api/archive")
+	cleans := v["cleans"].([]any)
+	if code != 200 || len(cleans) != 1 {
+		t.Fatalf("archive: %d %v", code, v)
+	}
+	g := cleans[0].(map[string]any)
+	threads, chat := g["threads"].([]any), g["chat"].([]any)
+	th := threads[0].(map[string]any)
+	if len(threads) != 1 || th["id"] != c["id"] || th["status"] != "resolved" || th["archived_at"] != g["archived_at"] ||
+		th["current_line"] != 6.0 || th["current_start"] != 6.0 || th["outdated"] != false {
+		t.Fatalf("threads: %v", threads)
+	}
+	ref := chat[0].(map[string]any)["ref"].(map[string]any)
+	if len(chat) != 2 || ref["current_line"] != 2.0 || chat[1].(map[string]any)["body"] != "It returns 1." {
+		t.Fatalf("chat: %v", chat)
+	}
+	if _, kind := chat[0].(map[string]any)["kind"]; kind {
+		t.Fatalf("a grouped chat message needs no kind: %v", chat[0])
+	}
+	// Nothing changes it: a POST is not found, and the GET left the file as it was.
+	if code, _ := e.post("/api/archive", `{}`); code != 404 {
+		t.Fatalf("POST /api/archive: %d", code)
+	}
+	if after, _ := os.ReadFile(e.repo.Store.ArchivePath()); string(after) != string(before) {
+		t.Fatal("the archive changed")
+	}
+
+	// A malformed archive is an error the page can show, and the server goes on serving.
+	os.WriteFile(e.repo.Store.ArchivePath(), []byte(`[{"kind": "chat", "id": 5}]`), 0o666)
+	if code, v := e.get("/api/archive"); code != 400 || !strings.Contains(v["error"].(string), "archive.json") {
+		t.Fatalf("malformed archive: %d %v", code, v)
+	}
+	if code, _ := e.get("/api/comments"); code != 200 {
+		t.Fatalf("comments after a malformed archive: %d", code)
+	}
+}
