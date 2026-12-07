@@ -25,7 +25,7 @@ describe('the locating rule agrees with the server', () => {
 
   for (const c of cases.locate) {
     it(c.name, () => {
-      const found = locateElement(c.want, c.at === null ? null : c.elements[c.at], c.elements, {
+      const found = locateElement(c.want, c.at === null ? null : c.elements[c.at], () => c.elements, {
         tag: (e) => e.tag, text: (e) => e.text, path: (e) => e.css,
       });
       expect(found === null ? null : c.elements.indexOf(found)).toBe(c.expect);
@@ -35,10 +35,22 @@ describe('the locating rule agrees with the server', () => {
   it('reads a path only for elements with the tag and text', () => {
     const read: string[] = [];
     const els = [{ css: 'a', tag: 'p', text: 'x' }, { css: 'b', tag: 'h1', text: 'y' }, { css: 'c', tag: 'p', text: 'y' }];
-    const found = locateElement({ css: 'c', tag: 'p', text: 'y' }, null, els, {
+    const found = locateElement({ css: 'c', tag: 'p', text: 'y' }, null, () => els, {
       tag: (e) => e.tag, text: (e) => e.text, path: (e) => (read.push(e.css), e.css),
     });
     expect(found).toBe(els[2]);
     expect(read).toEqual(['c']);
+  });
+
+  it("goes through the page's elements only when the path's element isn't it", () => {
+    let asked = 0;
+    const els = [{ css: 'a', tag: 'p', text: 'x' }, { css: 'b', tag: 'p', text: 'y' }];
+    const all = () => (asked++, els);
+    const read = { tag: (e: Wanted) => e.tag, text: (e: Wanted) => e.text, path: (e: Wanted) => e.css };
+    expect(locateElement({ css: 'b', tag: 'p', text: 'y' }, els[1], all, read)).toBe(els[1]);
+    expect(asked).toBe(0);
+    // A script put an element before it: the path leads to another, so the page is looked through.
+    expect(locateElement({ css: 'a', tag: 'p', text: 'y' }, els[0], all, read)).toBe(els[1]);
+    expect(asked).toBe(1);
   });
 });

@@ -53,11 +53,13 @@ export function sameText(stored: string, now: string): boolean {
 }
 
 /**
- * The element the rule finds, or null: at is the element the path leads to (or null), all the
- * page's elements in order; tag, text and path read an element's tag, its text's fingerprint and
- * its CSS path. A path is read only for elements that have the tag and the text.
+ * The element the rule finds, or null: at is the element the path leads to (or null), all gives
+ * the page's elements in order; tag, text and path read an element's tag, its text's fingerprint
+ * and its CSS path. The page's elements are asked for only when the path's element isn't it (a
+ * page of many elements, with many marks, is then not gone through for each), and a path is read
+ * only for elements that have the tag and the text.
  */
-export function locateElement<E>(want: Wanted, at: E | null, all: Iterable<E>, read: {
+export function locateElement<E>(want: Wanted, at: E | null, all: () => Iterable<E>, read: {
   tag: (e: E) => string;
   text: (e: E) => string;
   path: (e: E) => string;
@@ -67,7 +69,7 @@ export function locateElement<E>(want: Wanted, at: E | null, all: Iterable<E>, r
   if (at !== null && is(at)) return at;
   let best: E | null = null;
   let bestScore = -1;
-  for (const e of all) {
+  for (const e of all()) {
     if (!is(e)) continue;
     const score = commonStart(read.path(e), want.css);
     if (score > bestScore) [best, bestScore] = [e, score];

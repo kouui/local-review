@@ -279,7 +279,7 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
     if (!m.element) return null;
     let el = located.get(m);
     if (el === undefined || (el && !el.isConnected)) {
-      const all = [...document.querySelectorAll('*')].filter((e) => e !== layerHost);
+      const all = () => [...document.querySelectorAll('*')].filter((e) => e !== layerHost);
       el = locateElement(m.element, query(m.element.css), all, { tag: (e) => e.localName, text: fingerprint, path: cssPath });
       located.set(m, el);
     }
