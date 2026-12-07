@@ -175,15 +175,19 @@ func (r Rule) Filter(paths []string) ([]string, error) {
 
 // Listed keeps the entries of a listing (paths the rule shows by their names) whose symlinks
 // lead where the rule shows too: a link to .env, or to a file git ignores while ignored files
-// aren't shown, is not listed, as it could not be read. A link that leads nowhere, or out of the
-// root, is listed as it is (reading it fails).
+// aren't shown, is not listed, as it could not be read; nor is a file reached through a link to
+// such a folder (a tracked public/config.txt once public is a link to .env). A link that leads
+// nowhere, or out of the root, is listed as it is (reading it fails).
 func (r Rule) Listed(paths []string) ([]string, error) {
 	real := map[string]string{}
 	var reals []string
+	links := map[string]bool{}
 	for _, p := range paths {
-		fi, err := os.Lstat(filepath.Join(r.WS.Root(), filepath.FromSlash(p)))
-		if err != nil || fi.Mode()&fs.ModeSymlink == 0 {
-			continue
+		if !beyondLink(r.WS.Root(), p, links) {
+			fi, err := os.Lstat(filepath.Join(r.WS.Root(), filepath.FromSlash(p)))
+			if err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+				continue
+			}
 		}
 		if q, err := r.WS.RealPath(p); err == nil && q != p {
 			real[p] = q
@@ -217,20 +221,21 @@ func (w *gitWorkspace) Hidden(paths []string) (map[string]bool, error) {
 	links := map[string]bool{} // folders on the way, and whether each is a link
 	var asked []string
 	for _, p := range paths {
-		if !w.beyondLink(p, links) {
+		if !beyondLink(w.repo.Root, p, links) {
 			asked = append(asked, p)
 		}
 	}
 	return w.repo.IgnoredOf(asked)
 }
 
-// beyondLink reports whether a folder on the way to p is a symlink (looked up once in links).
-func (w *gitWorkspace) beyondLink(p string, links map[string]bool) bool {
+// beyondLink reports whether a folder on the way to p (under root) is a symlink, each looked up
+// once in links.
+func beyondLink(root, p string, links map[string]bool) bool {
 	for i := strings.IndexByte(p, '/'); i >= 0; i = nextSlash(p, i) {
 		d := p[:i]
 		link, seen := links[d]
 		if !seen {
-			fi, err := os.Lstat(filepath.Join(w.repo.Root, filepath.FromSlash(d)))
+			fi, err := os.Lstat(filepath.Join(root, filepath.FromSlash(d)))
 			link = err == nil && fi.Mode()&fs.ModeSymlink != 0
 			links[d] = link
 			if err != nil {

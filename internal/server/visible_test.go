@@ -256,6 +256,51 @@ func TestSecretFilesAreNeverReadOrListed(t *testing.T) {
 	}
 }
 
+// A tracked file reached through a folder that became a symlink is listed by where it leads: not
+// through a link to a secret-looking folder, and through one to an ignored folder only with
+// ignored files shown, as it can be read only then.
+func TestFilesBeyondFolderLinksAreListedByWhereTheyLead(t *testing.T) {
+	e := withIgnored(t)
+	root := e.repo.Root()
+	for p, text := range map[string]string{"public/config.txt": "public\n", "lib/index.js": "lib\n"} {
+		os.MkdirAll(filepath.Join(root, filepath.Dir(p)), 0o755)
+		os.WriteFile(filepath.Join(root, p), []byte(text), 0o644)
+	}
+	for _, args := range [][]string{{"add", "public", "lib"}, {"commit", "-qm", "two folders"}} {
+		if out, err := gitIn(root, args...); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	os.RemoveAll(filepath.Join(root, "public"))
+	os.RemoveAll(filepath.Join(root, "lib"))
+	os.Remove(filepath.Join(root, ".env"))
+	os.MkdirAll(filepath.Join(root, ".env"), 0o755)
+	os.WriteFile(filepath.Join(root, ".env", "config.txt"), []byte("SECRET=1\n"), 0o644)
+	os.WriteFile(filepath.Join(root, "node_modules", "pkg", "index.js"), []byte("pkg\n"), 0o644)
+	if err := os.Symlink(".env", filepath.Join(root, "public")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := os.Symlink("node_modules/pkg", filepath.Join(root, "lib")); err != nil {
+		t.Fatal(err)
+	}
+	for q, want := range map[string]bool{"": false, "&ignored=1": true} {
+		_, tree := e.get("/api/tree?rev=" + q)
+		files := strs(tree["files"])
+		if listed := fmt.Sprint(files); strings.Contains(listed, "public") {
+			t.Errorf("tree%s lists a file through a link to .env: %v", q, files)
+		}
+		if listed := strings.Contains(fmt.Sprint(files), "lib/index.js"); listed != want {
+			t.Errorf("tree%s lists lib/index.js (through a link to an ignored folder): %v; want %v", q, listed, want)
+		}
+		if code, _ := e.get("/api/file?path=public/config.txt" + q); code == 200 {
+			t.Errorf("public/config.txt%s is read", q)
+		}
+		if code, _ := e.get("/api/file?path=lib/index.js" + q); (code == 200) != want {
+			t.Errorf("lib/index.js%s: %d", q, code)
+		}
+	}
+}
+
 func TestWritesGoByTheSameRule(t *testing.T) {
 	e := withIgnored(t)
 	root := e.repo.Root()
