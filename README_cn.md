@@ -73,7 +73,7 @@ local-review serve --base main    # 不加 --base 时以 origin/HEAD 为基准
 |---|---|
 | `local-review serve --base main --no-open` | 为当前 worktree 提供 review 页面（`serve` 是默认命令） |
 | `local-review watch --once` | 先打印正在等待处理的内容，之后每有新的 review 提交、回复或聊天消息就打印一行（`--once`：报告一次就退出；agent 在后台运行它，处理完再重新启动） |
-| `local-review list --all --json` | 以 Markdown 或 JSON（[schema](docs/schema/comments-v2.schema.json)）列出未处理的评论；`--all` 连已回复的也列出 |
+| `local-review list --all --json` | 以 Markdown 或 JSON（[schema](docs/schema/comments-v2.schema.json)）列出未处理的评论；`--all` 连已回复的也列出；`--archived`：`clean` 归档的内容 |
 | `local-review reply <id> --addressed -m "Fixed"` | 回复评论；`--addressed`：已改代码；不带 `-m` 时从 stdin 读 |
 | `local-review chat -m "..." --suggest "Add a test"` | 回答聊天（`-m -` 从 stdin 读）；不带 `-m` 时打印聊天记录；`--working`：表示正在处理 |
 | `local-review status --hook` | 各类评论的数量；加 `--hook` 时只在有待处理内容时输出提醒 |
