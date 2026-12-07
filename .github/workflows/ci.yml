@@ -46,8 +46,35 @@ jobs:
         run: scripts/check-repo.sh
       - name: smoke test, the README usage flow with the built binary (scripts/smoke.sh)
         run: scripts/smoke.sh
+      # --with-deps installs ~30 MB of system packages with apt, and the Ubuntu mirror sometimes
+      # serves them at ~100 kB/s (minutes). Keep the .deb files between runs, per runner image and
+      # Playwright version; a new image or version starts from the last ones and fetches the rest.
+      - name: apt cache key (runner image, Playwright version)
+        id: apt-debs
+        run: |
+          echo "prefix=playwright-apt-$ImageOS-" >> "$GITHUB_OUTPUT"
+          echo "key=playwright-apt-$ImageOS-$ImageVersion-$(npx --prefix web playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - name: cache the apt packages of Playwright's browser
+        uses: actions/cache@v4
+        with:
+          path: ~/apt-debs
+          key: ${{ steps.apt-debs.outputs.key }}
+          restore-keys: ${{ steps.apt-debs.outputs.prefix }}
       - name: Playwright browser
-        run: npx --prefix web playwright install --with-deps chromium
+        run: |
+          # apt installs from the cached .debs and keeps what it downloads (a docker-clean style
+          # hook would delete them).
+          echo 'APT::Keep-Downloaded-Packages "true"; Binary::apt::APT::Keep-Downloaded-Packages "true";' |
+            sudo tee /etc/apt/apt.conf.d/99keep-debs > /dev/null
+          grep -lF '/var/cache/apt/archives/*.deb' /etc/apt/apt.conf.d/* | xargs -r sudo rm -f
+          mkdir -p ~/apt-debs
+          find ~/apt-debs -name '*.deb' -exec sudo cp -t /var/cache/apt/archives/ {} +
+          npx --prefix web playwright install --with-deps chromium
+          # Back into the cache: the .debs the package lists still offer (autoclean drops old versions).
+          sudo apt-get autoclean -qq
+          rm -f ~/apt-debs/*.deb
+          find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp -t ~/apt-debs/ {} +
+          du -sh ~/apt-debs
       - name: end-to-end tests (Playwright)
         run: npm --prefix web run e2e -- --trace off
       - name: show the pages of failed end-to-end tests
