@@ -90,27 +90,27 @@ func TestReadFileCheckedChecksTheFileRead(t *testing.T) {
 	}
 	ws := &gitWorkspace{repo: &git.Repo{Root: root}}
 	var saw []string
-	record := func(real string) error { saw = append(saw, real); return nil }
+	record := func(real ...string) error { saw = append(saw, real...); return nil }
 	if data, _, err := ws.ReadFileChecked("dir/x.txt", 10, record); err != nil || string(data) != "x" || saw[len(saw)-1] != "secret/x.txt" {
 		t.Fatalf("through a link: %q %v %v", data, err, saw)
 	}
 	no := errors.New("no")
-	if _, _, err := ws.ReadFileChecked("dir/x.txt", 10, func(string) error { return no }); err != no {
+	if _, _, err := ws.ReadFileChecked("dir/x.txt", 10, func(...string) error { return no }); err != no {
 		t.Fatalf("refused: %v", err)
 	}
 	// The link changes after the check: what is read is what was checked, not where it leads now.
 	os.Symlink("a.txt", filepath.Join(root, "link"))
-	swap := func(string) error {
+	swap := func(...string) error {
 		os.Remove(filepath.Join(root, "link"))
 		return os.Symlink("b.txt", filepath.Join(root, "link"))
 	}
 	saw = nil
-	if data, _, err := ws.ReadFileChecked("link", 10, func(real string) error { saw = append(saw, real); return swap(real) }); err != nil || string(data) != "a" || saw[len(saw)-1] != "a.txt" {
+	if data, _, err := ws.ReadFileChecked("link", 10, func(real ...string) error { saw = append(saw, real...); return swap() }); err != nil || string(data) != "a" || saw[len(saw)-1] != "a.txt" {
 		t.Fatalf("a swapped link: %q %v %v", data, err, saw)
 	}
 	// The file checked becomes a link to a secret after the check: it isn't followed.
 	os.WriteFile(filepath.Join(root, "public.txt"), []byte("public"), 0o644)
-	toSecret := func(string) error {
+	toSecret := func(...string) error {
 		os.Remove(filepath.Join(root, "public.txt"))
 		return os.Symlink("secret/x.txt", filepath.Join(root, "public.txt"))
 	}
@@ -120,7 +120,7 @@ func TestReadFileCheckedChecksTheFileRead(t *testing.T) {
 	// So does a directory on the way: pub becomes a link to secret, which has a file of that name.
 	os.Mkdir(filepath.Join(root, "pub"), 0o755)
 	os.WriteFile(filepath.Join(root, "pub", "x.txt"), []byte("pub"), 0o644)
-	dirToSecret := func(string) error {
+	dirToSecret := func(...string) error {
 		os.Rename(filepath.Join(root, "pub"), filepath.Join(root, "pub.old"))
 		return os.Symlink("secret", filepath.Join(root, "pub"))
 	}

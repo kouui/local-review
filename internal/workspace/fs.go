@@ -375,7 +375,10 @@ func (w *gitWorkspace) Rename(from, to string, check Check) error {
 // it but .git entries and secret-looking ones (see SecretName), which are never read. Symlinks
 // are copied as links, and only ones that lead inside the root (and outside .git) both where
 // they are and where they are copied to: a relative target means something else from another
-// folder. A copy that is refused or fails part way is undone.
+// folder. check goes for every entry copied, where it is and where its copy goes, and for where
+// each link leads from both: a folder with an ignored file in it is copied only while ignored
+// files are shown, as the file's copy may not be ignored. A copy that is refused or fails part
+// way is undone.
 func (w *gitWorkspace) Copy(from, to string, check Check) error {
 	src, dst, err := w.pair(from, to, check)
 	if err != nil {
@@ -384,9 +387,9 @@ func (w *gitWorkspace) Copy(from, to string, check Check) error {
 	defer src.dir.Close()
 	defer dst.dir.Close()
 	var links []string
-	m, err := copyEntry(src.dir, src.name, src.abs(), dst.dir, dst.name, dst.abs(), src.rootReal, &links)
+	m, err := copyEntry(src.dir, src.name, src.abs(), src.real, dst.dir, dst.name, dst.abs(), dst.real, src.rootReal, check, &links)
 	// Even a copy that failed part way may have made links, so they are checked either way.
-	if bad := checkCopiedLinks(src.rootReal, links); err == nil {
+	if bad := checkCopiedLinks(src.rootReal, links, check); err == nil {
 		err = bad
 	}
 	if err != nil && m != nil {
@@ -436,13 +439,17 @@ func undo(dir *os.Root, m *made) error {
 }
 
 // checkCopiedLinks resolves the links a copy made, once all of it is there (a link may lead
-// through another), and removes each that leads out of the root, into .git, or nowhere.
-func checkCopiedLinks(rootReal string, links []string) error {
+// through another), and removes each that leads out of the root, into .git, nowhere, or where
+// check (if any) refuses.
+func checkCopiedLinks(rootReal string, links []string, check Check) error {
 	var first error
 	for _, l := range links {
 		real, err := filepath.EvalSymlinks(l)
 		if err == nil {
-			_, err = inside(rootReal, real)
+			var to string
+			if to, err = inside(rootReal, real); err == nil && check != nil {
+				err = check(to)
+			}
 		} else {
 			err = fmt.Errorf("%w: a link that leads nowhere", ErrInvalidPath)
 		}
@@ -461,9 +468,10 @@ func checkCopiedLinks(rootReal string, links []string) error {
 	return first
 }
 
-// copyEntry copies sname in sdir to dname in ddir, and returns what it made, even when it fails
-// part way (nil if it made nothing).
-func copyEntry(sdir *os.Root, sname, sabs string, ddir *os.Root, dname, dabs, rootReal string, links *[]string) (*made, error) {
+// copyEntry copies sname in sdir (srel from the real root) to dname in ddir (drel), and returns
+// what it made, even when it fails part way (nil if it made nothing). The entries of a folder go
+// by check (if any) before any is copied; so does where a link leads.
+func copyEntry(sdir *os.Root, sname, sabs, srel string, ddir *os.Root, dname, dabs, drel, rootReal string, check Check, links *[]string) (*made, error) {
 	li, err := sdir.Lstat(sname)
 	if err != nil {
 		return nil, err
@@ -482,8 +490,14 @@ func copyEntry(sdir *os.Root, sname, sabs string, ddir *os.Root, dname, dabs, ro
 		if err != nil {
 			return nil, err
 		}
-		if _, err := inside(rootReal, real); err != nil {
+		to, err := inside(rootReal, real)
+		if err != nil {
 			return nil, fmt.Errorf("%w: %s leads to %s", err, sname, real)
+		}
+		if check != nil {
+			if err := check(to); err != nil {
+				return nil, err
+			}
 		}
 		target, err := os.Readlink(sabs)
 		if err != nil {
@@ -526,11 +540,20 @@ func copyEntry(sdir *os.Root, sname, sabs string, ddir *os.Root, dname, dabs, ro
 		if err != nil {
 			return m, err
 		}
+		kept, paths := names[:0], []string{}
 		for _, n := range names {
-			if strings.EqualFold(n, ".git") || SecretName(n) {
-				continue
+			if !strings.EqualFold(n, ".git") && !SecretName(n) {
+				kept = append(kept, n)
+				paths = append(paths, path.Join(srel, n), path.Join(drel, n))
 			}
-			k, err := copyEntry(ssub, n, filepath.Join(sabs, n), dsub, n, filepath.Join(dabs, n), rootReal, links)
+		}
+		if check != nil && len(paths) > 0 {
+			if err := check(paths...); err != nil {
+				return m, err
+			}
+		}
+		for _, n := range kept {
+			k, err := copyEntry(ssub, n, filepath.Join(sabs, n), path.Join(srel, n), dsub, n, filepath.Join(dabs, n), path.Join(drel, n), rootReal, check, links)
 			if k != nil {
 				m.kids = append(m.kids, k)
 			}

@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -69,5 +70,13 @@ func TestRuleChecksAndFilters(t *testing.T) {
 	}
 	if got, _ := on.Filter(all); len(got) != 3 || got[1] != "debug.log" || ws.asked != 1 {
 		t.Errorf("Filter on: %v (asked %d times)", got, ws.asked)
+	}
+	// Several paths at once (a folder's entries, as a copy checks them): asked once.
+	ws.asked = 0
+	if err := off.Check("a.txt", "b/c.txt", "debug.log"); !errors.Is(err, ErrHidden) || !strings.Contains(err.Error(), "debug.log") || ws.asked != 1 {
+		t.Errorf("Check off of several: %v (asked %d times)", err, ws.asked)
+	}
+	if err := off.Check("a.txt", "b/c.txt"); err != nil || on.Check("a.txt", "debug.log") != nil {
+		t.Errorf("Check of shown paths: %v", err)
 	}
 }

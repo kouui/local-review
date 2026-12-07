@@ -336,6 +336,57 @@ func TestWritesGoByTheSameRule(t *testing.T) {
 	}
 }
 
+// TestFolderCopiesGoByTheRuleInside copies folders whose entries, not the folders themselves,
+// are ignored where they are or where their copies go, or have a link to an ignored file: an
+// ignored file's copy may not be ignored, so while ignored files aren't shown each copy is
+// refused and leaves nothing; shown, each is copied whole.
+func TestFolderCopiesGoByTheRuleInside(t *testing.T) {
+	e := withIgnored(t)
+	root := e.repo.Root()
+	for p, text := range map[string]string{
+		".gitignore":       "*.log\nnode_modules/\nbuild/\n.env\n/docs/private.txt\n/dist/*.out\n",
+		"docs/readme.md":   "docs\n",
+		"docs/private.txt": "private\n",
+		"kit/a.txt":        "a\n",
+		"kit/b.out":        "b\n",
+		"links/note.txt":   "note\n",
+	} {
+		os.MkdirAll(filepath.Dir(filepath.Join(root, p)), 0o755)
+		if err := os.WriteFile(filepath.Join(root, p), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("../debug.log", filepath.Join(root, "links", "log")); err != nil {
+		t.Fatal(err)
+	}
+	e.get("/api/comments") // the state's lock file is made by the first read
+	before := disk(t, root)
+	copies := map[string]string{"docs": "public", "kit": "dist", "links": "links2"}
+	for from, to := range copies {
+		if code, v := e.post("/api/fs/copy", `{"from": "`+from+`", "to": "`+to+`"}`); code != 403 || v["reason"] != "ignored" {
+			t.Errorf("copy %s to %s: %d %v; want 403 ignored", from, to, code, v)
+		}
+	}
+	if diff := diskChanges(before, disk(t, root)); len(diff) > 0 {
+		t.Fatalf("refused copies changed the disk: %v", diff)
+	}
+	// A folder with nothing ignored in it is copied as before, without its secret-looking files.
+	if code, v := e.post("/api/fs/copy", `{"from": "certs", "to": "certs3"}`); code != 200 {
+		t.Fatalf("copy certs: %d %v", code, v)
+	}
+	for from, to := range copies {
+		if code, v := e.post("/api/fs/copy", `{"from": "`+from+`", "to": "`+to+`", "ignored": true}`); code != 200 {
+			t.Errorf("copy %s to %s with ignored files shown: %d %v", from, to, code, v)
+		}
+	}
+	after := disk(t, root)
+	for p, want := range map[string]string{"public/private.txt": "private\n", "dist/b.out": "b\n", "links2/note.txt": "note\n", "certs3/readme.txt": "certs\n"} {
+		if after[p] != want {
+			t.Errorf("%s: %q; want %q", p, after[p], want)
+		}
+	}
+}
+
 func TestDiffShowsNoIgnoredFilesAndNoSecretLines(t *testing.T) {
 	e := withIgnored(t)
 	os.WriteFile(filepath.Join(e.repo.Root(), "config/prod.pem"), []byte("-----BEGIN PRIVATE KEY-----\nchanged\n"), 0o644)

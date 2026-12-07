@@ -37,9 +37,10 @@ var (
 	ErrHidden = errors.New("ignored files are shown only with “show ignored files” on")
 )
 
-// Check refuses a path (slash-separated, relative to the root) that an operation may not touch.
-// Operations call it with the path as named and, when they differ, with its symlinks resolved.
-type Check func(p string) error
+// Check refuses paths (slash-separated, relative to the root) that an operation may not touch,
+// with the first refusal. Operations call it with the path as named and, when they differ, with
+// its symlinks resolved; a folder copy with the entries of each folder copied, all at once.
+type Check func(paths ...string) error
 
 // secretExact are names that hold credentials and little else; secretSuffix are the extensions
 // of key files and key stores; secretPrefix the names of SSH keys (and their .pub halves).
@@ -123,21 +124,26 @@ type Rule struct {
 	ShowHidden bool
 }
 
-// Check refuses a path the rule doesn't show: Denied, or hidden while hidden paths aren't shown
-// (ErrHidden). It is a Check for the workspace's operations.
-func (r Rule) Check(p string) error {
-	if err := Denied(p); err != nil {
-		return err
+// Check refuses paths the rule doesn't show: Denied, or hidden while hidden paths aren't shown
+// (ErrHidden), asking the workspace once about all of them. It is a Check for the workspace's
+// operations.
+func (r Rule) Check(paths ...string) error {
+	for _, p := range paths {
+		if err := Denied(p); err != nil {
+			return err
+		}
 	}
-	if r.ShowHidden {
+	if r.ShowHidden || len(paths) == 0 {
 		return nil
 	}
-	hidden, err := r.WS.Hidden([]string{p})
+	hidden, err := r.WS.Hidden(paths)
 	if err != nil {
 		return err
 	}
-	if hidden[p] {
-		return fmt.Errorf("%w: %s", ErrHidden, p)
+	for _, p := range paths {
+		if hidden[p] {
+			return fmt.Errorf("%w: %s", ErrHidden, p)
+		}
 	}
 	return nil
 }
