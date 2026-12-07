@@ -27,13 +27,15 @@ while IFS= read -r f; do
   fi
 done < <(git ls-files -- docs/)
 
-# The README stays short: at most half the length of the README it replaced (211 lines,
-# 22197 bytes), plus two lines for the language switcher under the title.
+# The README stays short: well under the README it replaced (211 lines, 22197 bytes). The cap
+# was half of that plus the language switcher (107 lines, 11098 bytes); it is 130 lines and
+# 14000 bytes now, so a feature can be described without cutting another sentence. The bytes
+# bind the Japanese README first (about 100 bytes a line, against about 75 in English).
 readmes=(README.md README_cn.md README_jp.md)
 for readme in "${readmes[@]}"; do
   lines=$(wc -l < "$readme") bytes=$(wc -c < "$readme")
-  if [ "$lines" -gt 107 ] || [ "$bytes" -gt 11098 ]; then
-    echo "check-repo: $readme has $lines lines, $bytes bytes; keep it to 107 lines and 11098 bytes" >&2; fail=1
+  if [ "$lines" -gt 130 ] || [ "$bytes" -gt 14000 ]; then
+    echo "check-repo: $readme has $lines lines, $bytes bytes; keep it to 130 lines and 14000 bytes" >&2; fail=1
   fi
 done
 # README_cn.md and README_jp.md are README.md for Chinese and Japanese readers: they link to
