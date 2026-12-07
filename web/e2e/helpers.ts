@@ -18,8 +18,15 @@ export async function api<T = unknown>(path: string, body?: unknown, prefix = '/
   return j as T;
 }
 
-/** Opens a worktree's page and waits for the diff (or snapshot) to load. */
+/**
+ * Opens a worktree's page and waits for the diff (or snapshot) to load.
+ *
+ * E2E_CPU_THROTTLE=4 (any rate above 1) slows the page's CPU down that many times, to try the
+ * specs as on a slow machine: `E2E_CPU_THROTTLE=4 npx playwright test`. Off unless set.
+ */
 export async function open(page: Page, id = 'tipcalc') {
+  const rate = Number(process.env.E2E_CPU_THROTTLE);
+  if (rate > 1) await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate });
   await page.goto(`${env.url}/w/${id}/`);
   await expect(page.locator('header h1')).toBeVisible();
   await settled(page);

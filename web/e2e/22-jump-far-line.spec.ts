@@ -18,15 +18,27 @@ test('a reference to a line beyond the first chunk scrolls to it', async ({ page
     body: 'Far down', ref: { target: { path: PATH, rev: 'worktree', side: null }, selector: { type: 'lines', line: LINE } },
   });
   await open(page);
+  const ROW = `[data-testid=viewer] tr.ln[data-line="${LINE}"]`;
   try {
+    // The line lights up for only 2 s as it is scrolled to, so the page notes it itself. Polling
+    // from here could miss it on a slow machine: each look that finds no row yet makes Playwright
+    // take an accessibility snapshot of the whole page, which with 20,000 rows holds up the page
+    // for many seconds, long enough for the light to come and go before the next look.
+    await page.evaluate((sel) => {
+      const w = window as unknown as { litUp?: boolean };
+      const look = () => {
+        if (!document.querySelector(sel)) return;
+        w.litUp = true;
+        mo.disconnect();
+      };
+      const mo = new MutationObserver(look);
+      mo.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+    }, `${ROW}.sel`);
     await page.locator('body').press('c');
     const msg = page.getByTestId('chat').getByTestId('chat-msg').filter({ hasText: 'Far down' });
     await msg.locator('.ref-chip').click();
-    const row = page.locator(`[data-testid=viewer] tr.ln[data-line="${LINE}"]`);
-    // The line lights up for 2 s as it is scrolled to: look for that first, as on a busy machine
-    // a later look could miss it.
-    await expect(row).toHaveClass(/\bsel\b/, { timeout: 90_000 });
-    await expect(row).toBeInViewport();
+    await page.waitForFunction(() => (window as unknown as { litUp?: boolean }).litUp, undefined, { timeout: 90_000 });
+    await expect(page.locator(ROW)).toBeInViewport();
   } finally {
     rmSync(abs, { force: true });
     await page.getByRole('button', { name: 'Diff', exact: true }).click();
