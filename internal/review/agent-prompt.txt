@@ -1,0 +1,6 @@
+I review your changes in local-review, and only I resolve threads. Run `local-review watch --once`
+in the background, not in the foreground (it would block you until I send something, or hit a timeout).
+When it prints a line and exits, handle what it reports as below, then start it again in the background.
+- a review or a reply: run `local-review list`, make the changes, and answer every comment with
+  `local-review reply <id> -m "..."` (add --addressed when you changed the code).
+- a chat message: run `local-review chat` and answer with `local-review chat -m "..."`.

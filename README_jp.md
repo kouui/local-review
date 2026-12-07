@@ -28,29 +28,25 @@ local-review serve --base main    # --base を省略すると origin/HEAD がベ
 
 ## エージェントとつなぐ
 
-次の内容を `CLAUDE.md`（または `AGENTS.md`。シェルコマンドを実行できるエージェントなら何でも従えます）に貼り付けます:
+レビューを始めるときに、次の指示を会話でエージェントに渡します。`local-review prompt` がこの指示を出力します。`!` の後に入力したシェルコマンドを実行できるエージェント（Claude Code など）では、`! local-review prompt` と入力すると、その出力が会話に入り、エージェントに指示が渡ります。
 
-```markdown
-あなたの変更は私が local-review でレビューし、スレッドを解決するのは私だけです。
-`local-review watch --once` をバックグラウンドで実行してください（フォアグラウンドでは、私が送るまであなたが止まるか、タイムアウトします）。
-1 行出力して終了したら、以下のとおり対応し、終わったらバックグラウンドで起動し直してください。
-- レビューか返信: `local-review list` を実行して変更を行い、すべてのコメントに
-  `local-review reply <id> -m "..."` で答えてください（コードを変更したら --addressed を付ける）。
-- チャットメッセージ: `local-review chat` を実行し、`local-review chat -m "..."` で答えてください。
+```text
+I review your changes in local-review, and only I resolve threads. Run `local-review watch --once`
+in the background, not in the foreground (it would block you until I send something, or hit a timeout).
+When it prints a line and exits, handle what it reports as below, then start it again in the background.
+- a review or a reply: run `local-review list`, make the changes, and answer every comment with
+  `local-review reply <id> -m "..."` (add --addressed when you changed the code).
+- a chat message: run `local-review chat` and answer with `local-review chat -m "..."`.
 ```
 
-Claude Code では次のフックを `.claude/settings.json` に追加することもでき、送るプロンプトのたびに待っているもののリマインダーが付きます:
+指示は英語で、シェルコマンドを実行できるエージェントなら何でも従えます。必要なのはレビューの間だけなので、毎回のセッションで読み込ませるのではなく、レビューを始めるときに渡します。手元に置いておきたければ、出力を自分で skill として保存できます（使っているツールが必要とするヘッダーを付けて、自分の skills ディレクトリー、plugin、marketplace に置く）。
 
-```json
-{"hooks": {"UserPromptSubmit": [
-  {"hooks": [{"type": "command", "command": "local-review status --hook"}]}
-]}}
-```
+`local-review status --hook` は Claude Code の `UserPromptSubmit` フックとして使うこともでき、送るプロンプトのたびに待っているもののリマインダーが付きますが、おすすめはしません。
 
 ## 仕組み
 
 1. **あなた** がブラウザーでコメントして送信するか、チャットで質問します。内容はすべて、リポジトリの git ディレクトリにある状態ファイルに保存されます。
-2. **エージェント** はバックグラウンドで動かしている `local-review watch --once` が終了すると気付き、`local-review list` か `local-review chat` で読んでコードを編集し、`local-review reply` か `local-review chat -m` で答えてから、watch を起動し直します。起動時にすでに待っているものがあれば、watch はすぐに報告します。
+2. **エージェント** は `local-review prompt` の指示に従ってバックグラウンドで `local-review watch --once` を動かし、それが終了すると気付いて、`local-review list` か `local-review chat` で読んでコードを編集し、`local-review reply` か `local-review chat -m` で答えてから、watch を起動し直します。起動時にすでに待っているものがあれば、watch はすぐに報告します。
 3. **ページ** には数秒で回答が表示されます。スレッドを解決するか、返信してエージェントに差し戻します。
 
 ## 機能
@@ -73,6 +69,7 @@ Claude Code では次のフックを `.claude/settings.json` に追加するこ�
 |---|---|
 | `local-review serve --base main --no-open` | このワークツリーのレビューページを提供（`serve` がデフォルトのコマンド） |
 | `local-review watch --once` | 待っているものを出力し、その後はレビューの送信、返信、チャットメッセージごとに 1 行出力（`--once`: 最初の報告で終了。エージェントはバックグラウンドで実行し、対応したら起動し直す） |
+| `local-review prompt` | レビューの開始時にエージェントに渡す指示をプレーンテキストで出力 |
 | `local-review list --all --json` | 未対応のコメントを Markdown か JSON（[schema](docs/schema/comments-v2.schema.json)）で出力。`--all` で返信済みも含める。`--archived`: アーカイブ済み |
 | `local-review reply <id> --addressed -m "Fixed"` | コメントに返信。`--addressed`: コードを変更した。`-m` がなければ標準入力から読む |
 | `local-review chat -m "..." --suggest "Add a test"` | チャットに回答（`-m -` で標準入力から）。`-m` がなければチャットを表示。`--working`: 作業中であることを示す |
