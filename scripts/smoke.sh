@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end smoke test of the built binary, following the README's commands on the example
-# repo: serve → comment → submit → watch → list → reply → chat → clean → list --archived → detach.
+# repo: prompt → serve → comment → submit → watch → list → reply → chat → clean → list --archived → detach.
 #
 # The binary is built, copied to a directory with nothing else in it, and run with a PATH that
 # has only git (no node: the UI is embedded). The reviewer's side (comments, submit, a chat
@@ -54,6 +54,15 @@ post() { curl -sf --noproxy '*' -H 'Content-Type: application/json' -H 'X-Local-
 out="$(local-review version)"
 expect "$out" "local-review " "version"
 echo "$out"
+
+step "local-review prompt"
+# The instructions the README tells the reviewer to give the agent, which name the commands below.
+out="$(local-review prompt)"
+echo "$out"
+for want in '`local-review watch --once`' 'in the background' '`local-review list`' \
+  '`local-review reply <id> -m "..."`' '--addressed' '`local-review chat`' '`local-review chat -m "..."`'; do
+  expect "$out" "$want" "prompt"
+done
 
 step "docs/example/make-example.sh"
 "$root/docs/example/make-example.sh" "$work/tipcalc" >/dev/null

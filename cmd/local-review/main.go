@@ -5,8 +5,9 @@
 // leave line comments as drafts, and submit them as a batch. A chat panel sends messages to the
 // agent straight away, optionally about a line or range of the diff.
 //
-// Agent side: `local-review list` / `local-review reply` read and answer submitted comments;
-// `local-review chat` reads and answers the chat.
+// Agent side: `local-review prompt` prints the instructions to give the agent; `local-review
+// watch --once` tells it when there is something to handle; `local-review list` / `local-review
+// reply` read and answer submitted comments; `local-review chat` reads and answers the chat.
 //
 // Stacks: with a `stack.conf` (the push-stack format) at the repo root, the "stack" view reviews
 // each branch of a stacked-PR series against the branch below it, like its PR will.
@@ -113,6 +114,9 @@ func (c *cli) dispatch(a *args) error {
 	case "version":
 		fmt.Fprintf(c.stdout, "local-review %s\n", versionString())
 		return nil
+	case "prompt":
+		_, err := io.WriteString(c.stdout, review.AgentPrompt)
+		return err
 	}
 	repo, err := review.Open(a.path)
 	if err != nil {

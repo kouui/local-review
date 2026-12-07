@@ -85,6 +85,7 @@ var commands = []command{
 		{long: "--once", kind: flagOpt, help: "exit after the first report"},
 		{long: "--interval", kind: floatOpt, metavar: "INTERVAL", help: "poll interval in seconds"},
 	}},
+	{name: "prompt", help: "print the instructions to give your agent at the start of a review"},
 	{name: "version", help: "print the version of local-review"},
 }
 
