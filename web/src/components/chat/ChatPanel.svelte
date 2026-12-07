@@ -30,15 +30,19 @@
   $effect(() => {
     if (!archived) ui.markChatSeen(answer);
   });
-  // Follow new messages when the log was scrolled to (near) the bottom.
+  // Follow new messages when the log was scrolled to (near) the bottom. That is measured before the
+  // log changes, so only while it shows the chat: coming back from the archive, it still shows the
+  // archive (toggleArchived has said where the chat goes), and after the change the chat is scrolled.
+  let showsArchive = false;
   $effect.pre(() => {
     void review.chat;
     void review.chatWorking;
-    if (log && !archived) nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+    if (log && !archived && !showsArchive) nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
   });
   $effect(() => {
     void review.chat;
     void review.chatWorking;
+    showsArchive = archived;
     if (nearBottom && !archived) log.scrollTop = log.scrollHeight;
   });
 

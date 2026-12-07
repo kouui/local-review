@@ -154,6 +154,20 @@ test('the archived view shows each clean read-only, and list --archived prints i
     await button.click();
     await expect(chat.getByTestId('chat-msg')).toHaveText([/Still waiting/, /Answered while archived/]);
     await expect(badge).toHaveCount(0);
+
+    // Back from an archive long enough to scroll, a long chat is at its end again, as it opens.
+    await page.setViewportSize({ width: 1024, height: 500 });
+    for (let i = 1; i <= 12; i++) await api('/api/chat', { body: `Long chat ${i}\n\nwith a second paragraph` }, prefix);
+    const log = chat.getByTestId('chat-log');
+    const atEnd = () => log.evaluate((e) => e.scrollHeight > e.clientHeight && e.scrollHeight - e.scrollTop - e.clientHeight < 2);
+    await expect(chat.getByTestId('chat-msg').last()).toContainText('Long chat 12');
+    await expect.poll(atEnd).toBe(true);
+    await toggle.click();
+    await expect(cleans).toHaveCount(2);
+    expect(await log.evaluate((e) => e.scrollHeight - e.clientHeight), 'the archive scrolls').toBeGreaterThan(80);
+    await toggle.click();
+    await expect(chat.getByTestId('chat-msg').last()).toContainText('Long chat 12');
+    await expect.poll(atEnd).toBe(true);
   } finally {
     cli(['detach', '--port', port], wt);
     git('worktree', 'remove', '--force', wt);
