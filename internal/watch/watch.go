@@ -38,6 +38,13 @@ func reviewerReplies(st *review.State) map[replyKey]bool {
 // Run prints one line per newly submitted review, reviewer reply or chat message until ctx is
 // done; with once, it returns after the first batch of events.
 //
+// What is already waiting when it starts (open comments and unanswered chat, as `status --hook`
+// counts them) is reported first, as one line each, and with once Run returns straight away.
+// So an agent that restarts `watch --once` after handling a batch hears about whatever arrived
+// while no watch was running; and since its own reply or chat answer stops a thing waiting, it
+// isn't woken again for what it has handled. Without once, the waiting things are reported
+// at the start only, and later only new events are.
+//
 // Replies and chat messages count as well as submissions: both post immediately, with no
 // Submit, and are just as much the agent's turn as a fresh review. While it runs, the watcher
 // touches a heartbeat file so the UI can show that an agent is listening; when it reports a
@@ -45,6 +52,9 @@ func reviewerReplies(st *review.State) map[replyKey]bool {
 // before the agent's answer arrives.
 func Run(ctx context.Context, repo *review.Repo, w io.Writer, once bool, interval time.Duration) error {
 	store := repo.Store
+	// The version before the load: a write that lands in between is read again by the first
+	// poll, where the seen sets below keep it from being reported twice.
+	last := store.Version()
 	st, err := store.Load()
 	if err != nil {
 		return err
@@ -58,7 +68,27 @@ func Run(ctx context.Context, repo *review.Repo, w io.Writer, once bool, interva
 	for _, m := range st.Chat {
 		seenChat[m.ID] = true
 	}
-	last := store.Version()
+	type event struct{ text, cmd string }
+	report := func(events []event) {
+		for _, e := range events {
+			fmt.Fprintf(w, "local-review: %s in %s. Run `local-review %s`.\n", e.text, repo.Root(), e.cmd)
+		}
+	}
+	var waiting []event
+	open, chat := review.Waiting(st)
+	if open > 0 {
+		waiting = append(waiting, event{fmt.Sprintf("%d open review comment(s) waiting", open), "list"})
+	}
+	if chat > 0 {
+		waiting = append(waiting, event{fmt.Sprintf("%d unanswered chat message(s) waiting", chat), "chat"})
+		if err := markChatWorking(store); err != nil {
+			return err
+		}
+	}
+	report(waiting)
+	if len(waiting) > 0 && once {
+		return nil
+	}
 	beat := store.HeartbeatPath()
 	defer os.Remove(beat)
 	pid := []byte(strconv.Itoa(os.Getpid()))
@@ -80,7 +110,6 @@ func Run(ctx context.Context, repo *review.Repo, w io.Writer, once bool, interva
 		}
 		last = v
 		afterLoad()
-		type event struct{ text, cmd string }
 		var events []event
 		for _, r := range st.Reviews {
 			if !seen[r.ID] {
@@ -116,24 +145,27 @@ func Run(ctx context.Context, repo *review.Repo, w io.Writer, once bool, interva
 		}
 		if newChat > 0 {
 			events = append(events, event{fmt.Sprintf("reviewer sent %d chat message(s)", newChat), "chat"})
-			if err := store.Update(func(st *review.State) error {
-				if st.ChatWorking == nil {
-					now := review.Now()
-					st.ChatWorking = &now
-				}
-				return nil
-			}); err != nil {
+			if err := markChatWorking(store); err != nil {
 				return err
 			}
 			// Leave last at the version read above: something written after that load (a
 			// review submitted while this marked the chat) is only seen by reading again. The
 			// next poll does; events already reported are in the seen sets, so nothing repeats.
 		}
-		for _, e := range events {
-			fmt.Fprintf(w, "local-review: %s in %s. Run `local-review %s`.\n", e.text, repo.Root(), e.cmd)
-		}
+		report(events)
 		if len(events) > 0 && once {
 			return nil
 		}
 	}
+}
+
+// markChatWorking shows the reviewer that the chat was picked up, unless it already shows that.
+func markChatWorking(store *review.Store) error {
+	return store.Update(func(st *review.State) error {
+		if st.ChatWorking == nil {
+			now := review.Now()
+			st.ChatWorking = &now
+		}
+		return nil
+	})
 }
