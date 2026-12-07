@@ -360,7 +360,12 @@ func caseAlias(src, dst *entry, si, di fs.FileInfo) bool {
 }
 
 // Rename renames or moves an entry (a symlink is moved, not what it leads to). to must not
-// exist, and the directory it goes in must.
+// exist, and the directory it goes in must. check goes for every entry moved (but .git entries
+// and secret-looking ones, which are never shown), where it is and where it goes, all at once
+// before the move, and for where each link moved leads, from where it is and, after the move,
+// from where it went (a relative target means something else from another folder): a folder
+// with an ignored file in it is moved only while ignored files are shown, as the file may not
+// be ignored where it goes. A move refused after it is made is undone.
 func (w *gitWorkspace) Rename(from, to string, check Check) error {
 	src, dst, err := w.pair(from, to, check)
 	if err != nil {
@@ -368,7 +373,112 @@ func (w *gitWorkspace) Rename(from, to string, check Check) error {
 	}
 	defer src.dir.Close()
 	defer dst.dir.Close()
-	return os.Rename(src.abs(), dst.abs())
+	var links []string
+	if check != nil {
+		var paths []string
+		if err := moving(src.dir, src.name, src.abs(), "", src.real, dst.real, src.rootReal, &paths, &links); err != nil {
+			return err
+		}
+		if len(paths) > 0 {
+			if err := check(paths...); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.Rename(src.abs(), dst.abs()); err != nil {
+		return err
+	}
+	var leads []string
+	for _, l := range links {
+		to, err := leadsTo(src.rootReal, filepath.Join(dst.abs(), filepath.FromSlash(l)))
+		if err == nil && to != nil {
+			leads = append(leads, *to)
+		}
+		if err != nil {
+			return undoMove(src, dst, err)
+		}
+	}
+	if len(leads) > 0 {
+		if err := check(leads...); err != nil {
+			return undoMove(src, dst, err)
+		}
+	}
+	return nil
+}
+
+// undoMove moves dst back to src, after the move was refused with err.
+func undoMove(src, dst *entry, err error) error {
+	if uerr := os.Rename(dst.abs(), src.abs()); uerr != nil {
+		return errors.Join(err, fmt.Errorf("undoing the move: %w", uerr))
+	}
+	return err
+}
+
+// moving lists, for a move of the entry name in dir (rel inside what is moved, at abs) from
+// under srel to under drel, the paths check goes for before the move: each entry in a folder
+// (but .git entries and secret-looking ones, which aren't gone into) where it is and where it
+// goes, and where each link leads from where it is; and the links, by rel.
+func moving(dir *os.Root, name, abs, rel, srel, drel, rootReal string, paths, links *[]string) error {
+	li, err := dir.Lstat(name)
+	if err != nil {
+		return err
+	}
+	switch {
+	case li.Mode()&fs.ModeSymlink != 0:
+		*links = append(*links, rel)
+		to, err := leadsTo(rootReal, abs)
+		if err != nil {
+			return err
+		}
+		if to != nil {
+			*paths = append(*paths, *to)
+		}
+	case li.IsDir():
+		sub, err := enter(dir, name)
+		if err != nil {
+			return err
+		}
+		defer sub.Close()
+		d, err := sub.Open(".")
+		if err != nil {
+			return err
+		}
+		names, err := d.Readdirnames(-1)
+		d.Close()
+		if err != nil {
+			return err
+		}
+		for _, n := range names {
+			if strings.EqualFold(n, ".git") || SecretName(n) {
+				continue
+			}
+			r := path.Join(rel, n)
+			*paths = append(*paths, path.Join(srel, r), path.Join(drel, r))
+			if err := moving(sub, n, filepath.Join(abs, n), r, srel, drel, rootReal, paths, links); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// leadsTo is where the link at abs leads, relative to the real root; nil if that is nowhere,
+// outside the root (which a move leaves as it is) or the root itself (which is shown), and an
+// error if it is in .git.
+func leadsTo(rootReal, abs string) (*string, error) {
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return nil, nil
+	}
+	to, err := inside(rootReal, real)
+	if errors.Is(err, ErrOutside) {
+		return nil, nil
+	} else if err != nil {
+		return nil, fmt.Errorf("%w: %s leads to %s", err, filepath.Base(abs), real)
+	} else if to == "" {
+		return nil, nil
+	}
+	return &to, nil
 }
 
 // Copy copies an entry to to, which must not exist; a directory is copied with everything in

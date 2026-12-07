@@ -433,6 +433,81 @@ func TestFolderCopiesGoByTheRuleInside(t *testing.T) {
 	}
 }
 
+// TestFolderMovesGoByTheRuleInside moves folders (and a link) whose entries, not the folders
+// themselves, are ignored where they are or where they go, or have a link that leads to an
+// ignored file from where it is or from where it goes: a moved ignored file may not be ignored
+// any more, so while ignored files aren't shown each move is refused and changes nothing;
+// shown, each is moved, and so are the comments on what is in a folder moved.
+func TestFolderMovesGoByTheRuleInside(t *testing.T) {
+	e := withIgnored(t)
+	root := e.repo.Root()
+	for p, text := range map[string]string{
+		".gitignore":       "*.log\nnode_modules/\nbuild/\n.env\n/docs/private.txt\n/dist/*.out\n",
+		"docs/readme.md":   "docs\n",
+		"docs/private.txt": "private\n",
+		"kit/a.txt":        "a\n",
+		"kit/b.out":        "b\n",
+		"links/note.txt":   "note\n",
+		"far/note.txt":     "far\n",
+		"nest/n.txt":       "n\n",
+		"plain/p.txt":      "p\n",
+		"plain/server.key": "key\n",
+	} {
+		os.MkdirAll(filepath.Dir(filepath.Join(root, p)), 0o755)
+		if err := os.WriteFile(filepath.Join(root, p), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// links/log leads to debug.log; far/log leads out of the root, and to debug.log once far is
+	// in nest.
+	for name, target := range map[string]string{"links/log": "../debug.log", "far/log": "../../debug.log"} {
+		if err := os.Symlink(target, filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []string{"docs/readme.md", "plain/p.txt"} {
+		if code, c := e.post("/api/comments", `{"target": {"path": "`+p+`"}, "selector": {"type": "lines", "line": 1}, "body": "on `+p+`"}`); code != 200 {
+			t.Fatalf("comment on %s: %d %v", p, code, c)
+		}
+	}
+	before := disk(t, root)
+	moves := map[string]string{"docs": "public", "kit": "dist", "links": "links2", "far": "nest/far", "log-link": "log-link2"}
+	for from, to := range moves {
+		if code, v := e.post("/api/fs/rename", `{"from": "`+from+`", "to": "`+to+`"}`); code != 403 || v["reason"] != "ignored" {
+			t.Errorf("move %s to %s: %d %v; want 403 ignored", from, to, code, v)
+		}
+	}
+	if diff := diskChanges(before, disk(t, root)); len(diff) > 0 {
+		t.Fatalf("refused moves changed the disk: %v", diff)
+	}
+	// A folder with nothing ignored in it is moved as before, its secret-looking files and the
+	// comments on it with it.
+	if code, v := e.post("/api/fs/rename", `{"from": "plain", "to": "nest/plain"}`); code != 200 {
+		t.Fatalf("move plain: %d %v", code, v)
+	}
+	for from, to := range moves {
+		if code, v := e.post("/api/fs/rename", `{"from": "`+from+`", "to": "`+to+`", "ignored": true}`); code != 200 {
+			t.Errorf("move %s to %s with ignored files shown: %d %v", from, to, code, v)
+		}
+	}
+	after := disk(t, root)
+	for p, want := range map[string]string{"public/private.txt": "private\n", "dist/b.out": "b\n", "links2/log": "-> ../debug.log",
+		"nest/far/log": "-> ../../debug.log", "log-link2": "-> debug.log", "nest/plain/p.txt": "p\n", "nest/plain/server.key": "key\n"} {
+		if after[p] != want {
+			t.Errorf("%s: %q; want %q", p, after[p], want)
+		}
+	}
+	_, payload := e.get("/api/comments?ignored=1")
+	var paths []string
+	for _, c := range payload["comments"].([]any) {
+		paths = append(paths, c.(map[string]any)["target"].(map[string]any)["path"].(string))
+	}
+	sort.Strings(paths)
+	if !reflect.DeepEqual(paths, []string{"nest/plain/p.txt", "public/readme.md"}) {
+		t.Errorf("comments after the moves: %v", paths)
+	}
+}
+
 func TestDiffShowsNoIgnoredFilesAndNoSecretLines(t *testing.T) {
 	e := withIgnored(t)
 	os.WriteFile(filepath.Join(e.repo.Root(), "config/prod.pem"), []byte("-----BEGIN PRIVATE KEY-----\nchanged\n"), 0o644)
