@@ -174,11 +174,16 @@ export class SnapshotStore {
     void this.load();
   }
 
-  /** Opens or closes a folder git ignores, reading it the first time it is opened. */
+  /**
+   * Opens or closes a folder git ignores, reading it the first time it is opened. Closing it
+   * closes the folders open in it too: what they hold would still be listed, and shown in place
+   * of the closed folder.
+   */
   toggleDir(dir: string) {
     const open = new Set(this.openDirs);
-    if (open.has(dir)) open.delete(dir);
-    else {
+    if (open.has(dir)) {
+      for (const d of open) if (d === dir || d.startsWith(`${dir}/`)) open.delete(d);
+    } else {
       open.add(dir);
       if (!this.dirs.has(dir)) void this.track(this.readDir(dir));
     }

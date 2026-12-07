@@ -97,6 +97,15 @@ test('ignored files are listed, read, commented on and saved only with the toggl
   await row(page, 'nm33/pkg-a/index.js').click();
   await expect(page.getByTestId('viewer')).toContainText('module.exports = 1;');
   await expect(page.getByTestId('ignored-tag')).toBeVisible();
+  // Closed, a folder hides the folders open in it too, and they are closed when it is opened again.
+  await dirRow(page, 'nm33').click();
+  await expect(dirRow(page, 'nm33')).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('aside [data-path^="nm33/"]')).toHaveCount(0);
+  await expect(page.locator('aside [data-dir^="nm33/"]')).toHaveCount(0);
+  await dirRow(page, 'nm33').click();
+  await expect(row(page, 'nm33/readme.md')).toBeVisible();
+  await expect(dirRow(page, 'nm33/pkg-a')).toHaveAttribute('aria-expanded', 'false');
+  await expect(row(page, 'nm33/pkg-a/index.js')).toHaveCount(0);
 
   // An ignored file takes a comment, and is edited and saved.
   await row(page, 'debug33.log').click();
