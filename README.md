@@ -17,7 +17,7 @@ Agents write code faster than you can review it. The usual options are scrolling
 ```sh
 # Install the binary for your platform from Releases (Linux, macOS; Windows best-effort; amd64, arm64)
 # into a directory on your PATH, e.g. /usr/local/bin (or, without sudo, ~/.local/bin if it's on PATH):
-curl -fsSL https://github.com/kouui/local-review/releases/download/v0.1.0/local-review_0.1.0_linux_amd64.tar.gz | sudo tar xz -C /usr/local/bin local-review
+curl -fsSL https://github.com/kouui/local-review/releases/download/v0.2.0/local-review_0.2.0_linux_amd64.tar.gz | sudo tar xz -C /usr/local/bin local-review
 # or build it with Go 1.24+
 go install github.com/kouui/local-review/cmd/local-review@latest
 # Then, in the repo or worktree your agent works in, open the review page:

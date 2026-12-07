@@ -17,7 +17,7 @@
 ```sh
 # Releases から自分のプラットフォーム用のバイナリ（Linux、macOS。Windows はベストエフォート。amd64、arm64）を
 # PATH の通ったディレクトリに入れます。例: /usr/local/bin（sudo なしなら、PATH に入っている ~/.local/bin）
-curl -fsSL https://github.com/kouui/local-review/releases/download/v0.1.0/local-review_0.1.0_linux_amd64.tar.gz | sudo tar xz -C /usr/local/bin local-review
+curl -fsSL https://github.com/kouui/local-review/releases/download/v0.2.0/local-review_0.2.0_linux_amd64.tar.gz | sudo tar xz -C /usr/local/bin local-review
 # または Go 1.24 以上でビルド
 go install github.com/kouui/local-review/cmd/local-review@latest
 # エージェントが作業しているリポジトリかワークツリーで、レビューページを開きます:
