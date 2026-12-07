@@ -9,11 +9,10 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { expect, test } from '@playwright/test';
-import { api, cli, env, open, pickLang } from './helpers';
+import { api, CALC, cli, env, file, open, pickLang, setMode } from './helpers';
 
 const docs = resolve(dirname(fileURLToPath(import.meta.url)), '../../docs/schema');
 const schema = (name: string) => JSON.parse(readFileSync(join(docs, name), 'utf8'));
-const CALC = 'src/main/kotlin/tips/TipCalculator.kt';
 
 test('the archived view shows each clean read-only, and list --archived prints it', async ({ page }) => {
   const port = String(env.port);
@@ -144,4 +143,34 @@ test('the archived view shows each clean read-only, and list --archived prints i
     git('worktree', 'remove', '--force', wt);
     git('branch', '-D', 'archive-view');
   }
+});
+
+test('asking in the chat from a comment form goes back from the archive to the chat', async ({ page }) => {
+  await open(page);
+  await setMode(page, 'branch');
+  await page.locator('header .chat-toggle').click();
+  const chat = page.getByTestId('chat');
+  const toggle = chat.getByTestId('archive-toggle');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(chat.getByTestId('chat-input')).toHaveCount(0);
+
+  const calc = file(page, CALC);
+  const row = calc.locator('tr.ln[data-n="21"]');
+  await row.hover();
+  await row.locator('.addc').last().click();
+  const form = calc.getByTestId('comment-form');
+  await form.locator('textarea').fill('Is this rounded?');
+  await form.getByRole('button', { name: '在聊天中提问' }).click();
+  await expect(form).toHaveCount(0);
+
+  // The chat again, with the reference and the text to send.
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(toggle).toHaveText('已归档');
+  await expect(chat.locator('.compose .ref-chip')).toContainText(`${CALC}:21`);
+  await expect(chat.getByTestId('chat-input')).toHaveValue('Is this rounded?');
+  // Shown again with the same reference still there, the archive stays.
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(chat.getByTestId('archive')).toBeVisible();
 });

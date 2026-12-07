@@ -3,7 +3,9 @@
   // where that leaves the diff at least 640px, and over it where it doesn't (see the style below);
   // over it, Escape closes it too. Closed from inside, it gives the focus to the header's button.
   // "Archived" in its head shows, in place of the chat, what `local-review clean` archived
-  // (ArchiveView): read-only, so without the box to write in. It starts on the chat each time.
+  // (ArchiveView): read-only, so without the box to write in. It starts on the chat each time, and
+  // goes back to it when something is to be asked in it ("Ask in chat" from a comment form).
+  import { untrack } from 'svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { autofocus, focusToggle } from '../../lib/actions';
   import { placeRequest, placeText, revTag } from '../../lib/location';
@@ -43,6 +45,10 @@
     nearBottom = true;
     log.scrollTop = 0;
   }
+  // A new reference to ask about (each "Ask in chat" sets one) needs the box: back to the chat.
+  $effect(() => {
+    if (ui.chatRef) untrack(() => archived && toggleArchived());
+  });
 
   function close() {
     ui.setChatOpen(false);
