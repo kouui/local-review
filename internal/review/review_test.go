@@ -497,6 +497,205 @@ func TestCleanRefusesToOverwriteAnUnreadableArchive(t *testing.T) {
 	eq(t, len(f.state().Comments), 1) // nothing dropped
 }
 
+// archive reads archive.json as a list of objects.
+func (f *fixture) archive() []map[string]any {
+	f.T.Helper()
+	var archive []map[string]any
+	data, err := os.ReadFile(f.repo.Store.ArchivePath())
+	if err != nil {
+		f.T.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &archive); err != nil {
+		f.T.Fatal(err)
+	}
+	return archive
+}
+
+// archivedChat is the chat entries of archive.json, in order.
+func (f *fixture) archivedChat() []map[string]any {
+	out := []map[string]any{}
+	for _, e := range f.archive() {
+		if e["kind"] == "chat" {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func chatIDs(chat []*ChatMessage) []string {
+	ids := []string{}
+	for _, m := range chat {
+		ids = append(ids, m.ID)
+	}
+	return ids
+}
+
+func TestCleanArchivesAnsweredChatAndKeepsUnanswered(t *testing.T) {
+	f := setup(t)
+	m1 := must[*ChatMessage](t)(f.repo.AddChat(Data{"body": "Why 42?", "ref": map[string]any{"file": "Foo.kt", "side": "new", "line": 6}}))
+	a1 := must[*ChatMessage](t)(f.repo.PostAgentChat("It's the answer.", "agent", []string{"Name it"}))
+	m2 := must[*ChatMessage](t)(f.repo.AddChat(Data{"body": "And 7?"}))
+	a2 := must[*ChatMessage](t)(f.repo.PostAgentChat("Luck.", "agent", nil))
+	m3 := must[*ChatMessage](t)(f.repo.AddChat(Data{"body": "Still there?"}))
+	must[*ChatMessage](t)(f.repo.AddChat(Data{"body": "Hello?"}))
+	must[*ChatMessage](t)(f.repo.AddChat(Data{"body": "Anyone?"}))
+	must[any](t)(nil, f.repo.SetChatWorking())
+	before := f.state()
+	_, waitingBefore := Waiting(before)
+
+	out := must[string](t)(f.repo.Clean(CleanOptions{DryRun: true}))
+	contains(t, out, "\nWould archive 4 chat message(s), keep 3 unanswered.")
+	eq(t, chatIDs(f.state().Chat), chatIDs(before.Chat)) // a dry run changes nothing
+	if _, err := os.Stat(f.repo.Store.ArchivePath()); err == nil {
+		t.Fatal("a dry run wrote the archive")
+	}
+
+	out = must[string](t)(f.repo.Clean(CleanOptions{}))
+	contains(t, out, "\nArchived 4 chat message(s), kept 3 unanswered.")
+	st := f.state()
+	eq(t, chatIDs(st.Chat), chatIDs(before.Chat[4:])) // what the agent hasn't answered stays
+	eq(t, st.Chat[0].ID, m3.ID)
+	if st.ChatWorking == nil || *st.ChatWorking != *before.ChatWorking {
+		t.Fatal("chat_working is for the messages still waiting: it stays")
+	}
+	if _, waiting := Waiting(st); waiting != waitingBefore {
+		t.Fatalf("waiting %d, was %d", waiting, waitingBefore)
+	}
+
+	chat := f.archivedChat()
+	eq(t, len(chat), 4)
+	eq(t, len(f.archive()), 4) // no thread was resolved
+	for i, want := range []*ChatMessage{m1, a1, m2, a2} {
+		eq(t, chat[i]["id"], want.ID)
+		eq(t, chat[i]["author"], want.Author)
+		eq(t, chat[i]["body"], want.Body)
+		eq(t, chat[i]["at"], want.At)
+		if chat[i]["archived_at"] == nil || chat[i]["archived_at"] == "" {
+			t.Fatal("archived_at missing")
+		}
+	}
+	ref := chat[0]["ref"].(map[string]any)
+	eq(t, ref["target"], map[string]any{"path": "Foo.kt", "rev": "worktree", "side": "new"})
+	eq(t, ref["selector"].(map[string]any)["line"], 6)
+	if _, annotated := ref["current_line"]; annotated {
+		t.Fatal("the archive keeps the ref as state.json has it, without where it is now")
+	}
+	eq(t, chat[1]["suggestions"], []string{"Name it"})
+	eq(t, chat[3]["suggestions"], []string{})
+
+	// Nothing more is answered: a second clean archives no chat.
+	contains(t, must[string](t)(f.repo.Clean(CleanOptions{})), "\nArchived 0 chat message(s), kept 3 unanswered.")
+	eq(t, len(f.archivedChat()), 4)
+
+	// The agent answers; the next clean archives the rest and the chat is empty.
+	must[*ChatMessage](t)(f.repo.PostAgentChat("Yes.", "agent", nil))
+	must[string](t)(f.repo.Clean(CleanOptions{}))
+	eq(t, len(f.state().Chat), 0)
+	eq(t, len(f.archivedChat()), 8)
+	// An empty chat adds no line.
+	notContains(t, must[string](t)(f.repo.Clean(CleanOptions{DryRun: true})), "chat")
+}
+
+func TestCleanClearsChatWorkingWithTheChatItIsAbout(t *testing.T) {
+	f := setup(t)
+	must[*ChatMessage](t)(f.repo.AddChat(Data{"body": "q"}))
+	must[*ChatMessage](t)(f.repo.PostAgentChat("a", "agent", nil))
+	// Left over: marked working (by a watch, say) with no message after the answer.
+	must[any](t)(nil, f.repo.SetChatWorking())
+	must[string](t)(f.repo.Clean(CleanOptions{}))
+	st := f.state()
+	eq(t, len(st.Chat), 0)
+	if st.ChatWorking != nil {
+		t.Fatal("chat_working outlived the chat it was about")
+	}
+
+	// Only reviewer messages: nothing is answered, nothing archived, the indicator stays.
+	must[*ChatMessage](t)(f.repo.AddChat(Data{"body": "q2"}))
+	must[any](t)(nil, f.repo.SetChatWorking())
+	must[string](t)(f.repo.Clean(CleanOptions{}))
+	st = f.state()
+	eq(t, len(st.Chat), 1)
+	if st.ChatWorking == nil {
+		t.Fatal("chat_working dropped while its message still waits")
+	}
+}
+
+func TestCleanAllEmptiesTheChat(t *testing.T) {
+	f := setup(t)
+	m1 := must[*ChatMessage](t)(f.repo.AddChat(Data{"body": "q"}))
+	a1 := must[*ChatMessage](t)(f.repo.PostAgentChat("a", "agent", nil))
+	m2 := must[*ChatMessage](t)(f.repo.AddChat(Data{"body": "unanswered"}))
+	must[any](t)(nil, f.repo.SetChatWorking())
+
+	// An unanswered message is the agent's pending work, like an open comment: --all needs --force.
+	_, err := f.repo.Clean(CleanOptions{All: true})
+	if err == nil || !strings.Contains(err.Error(), "1 unanswered chat message(s)") || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("got %v", err)
+	}
+	eq(t, len(f.state().Chat), 3)
+
+	out := must[string](t)(f.repo.Clean(CleanOptions{All: true, Force: true, DryRun: true}))
+	contains(t, out, "\nWould archive 3 chat message(s), keep 0 unanswered.")
+	eq(t, len(f.state().Chat), 3)
+
+	out = must[string](t)(f.repo.Clean(CleanOptions{All: true, Force: true}))
+	contains(t, out, "\nArchived 3 chat message(s), kept 0 unanswered.")
+	st := f.state()
+	eq(t, len(st.Chat), 0)
+	if st.ChatWorking != nil {
+		t.Fatal("clean --all leaves chat_working set")
+	}
+	var ids []any
+	for _, e := range f.archivedChat() {
+		ids = append(ids, e["id"])
+	}
+	eq(t, ids, []string{m1.ID, a1.ID, m2.ID})
+}
+
+// An archive.json written before chat was archived (comments only) is read and appended to,
+// its entries kept as they were.
+func TestCleanAppendsChatToAnOlderArchive(t *testing.T) {
+	f := setup(t)
+	old := `[
+  {
+    "id": "c1a2b3c",
+    "status": "resolved",
+    "review_id": "r1",
+    "created_at": "2026-01-01T00:00:00+00:00",
+    "author": "reviewer",
+    "body": "old",
+    "replies": [],
+    "target": null,
+    "selector": null,
+    "head": "h",
+    "submitted_at": "2026-01-01T00:00:00+00:00",
+    "archived_at": "2026-01-02T00:00:00+00:00"
+  }
+]`
+	os.WriteFile(f.repo.Store.ArchivePath(), []byte(old), 0o666)
+	c := f.add(Data{"body": "new"})
+	must[*ReviewRecord](t)(f.repo.Submit(""))
+	must[*Comment](t)(f.repo.UpdateComment(c.ID, "status", Data{"status": "resolved"}))
+	m := must[*ChatMessage](t)(f.repo.AddChat(Data{"body": "q"}))
+	must[*ChatMessage](t)(f.repo.PostAgentChat("a", "agent", nil))
+	must[string](t)(f.repo.Clean(CleanOptions{}))
+
+	archive := f.archive()
+	eq(t, len(archive), 4)
+	var want []map[string]any
+	json.Unmarshal([]byte(old), &want)
+	eq(t, archive[0], want[0])
+	eq(t, archive[1]["id"], c.ID)
+	eq(t, archive[2]["id"], m.ID)
+	eq(t, archive[2]["kind"], "chat")
+	if _, ok := archive[1]["kind"]; ok {
+		t.Fatal("a comment entry has no kind, as before")
+	}
+	if _, err := os.Stat(strings.TrimSuffix(f.repo.Store.ArchivePath(), ".json") + ".v1.bak.json"); err == nil {
+		t.Fatal("a version 2 archive needs no backup")
+	}
+}
+
 func TestPruneOrphans(t *testing.T) {
 	f := setup(t)
 	f.add(Data{"file": "Foo.kt", "side": "new", "line": 6, "body": "x"})

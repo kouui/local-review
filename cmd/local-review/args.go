@@ -74,9 +74,9 @@ var commands = []command{
 	{name: "status", help: "print comment counts", opts: []opt{
 		{long: "--hook", kind: flagOpt, help: "print a reminder only if comments are open"},
 	}},
-	{name: "clean", help: "archive resolved threads and drop old snapshots (run when the work is done)", opts: []opt{
-		{long: "--all", kind: flagOpt, help: "discard this worktree's whole review, incl. latest snapshot"},
-		{long: "--force", kind: flagOpt, help: "with --all: discard even draft/open comments"},
+	{name: "clean", help: "archive resolved threads and answered chat, drop old snapshots (run when the work is done)", opts: []opt{
+		{long: "--all", kind: flagOpt, help: "discard this worktree's whole review and chat, incl. latest snapshot"},
+		{long: "--force", kind: flagOpt, help: "with --all: discard even draft/open comments and unanswered chat"},
 		{long: "--dry-run", kind: flagOpt},
 		{long: "--port", kind: intOpt, metavar: "PORT", help: "the server to detach this worktree from (default 7400)"},
 	}},

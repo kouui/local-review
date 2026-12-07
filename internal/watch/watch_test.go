@@ -334,3 +334,29 @@ func TestReportsWhatIsWaitingOnlyOnceWithoutOnce(t *testing.T) {
 		t.Fatalf("got %q\nwant %q", got, want)
 	}
 }
+
+// clean archives the answered chat and keeps what is unanswered: a waiting watch is not woken
+// by it, and a watch started after it still hears about the messages that wait.
+func TestCleanNeitherWakesTheWatchNorHidesWhatWaits(t *testing.T) {
+	repo := setup(t)
+	repo.AddChat(review.Data{"body": "why?"})
+	repo.PostAgentChat("because", review.Agent, nil)
+	out := watchOnce(t, repo, func() {
+		if _, err := repo.Clean(review.CleanOptions{}); err != nil {
+			t.Error(err)
+		}
+		time.Sleep(300 * time.Millisecond)
+		repo.AddChat(review.Data{"body": "and now?"})
+	})
+	want := "local-review: reviewer sent 1 chat message(s) in " + repo.Root() + ". Run `local-review chat`.\n"
+	if out != want {
+		t.Fatalf("got %q\nwant %q", out, want)
+	}
+	if _, err := repo.Clean(review.CleanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	want = "local-review: 1 unanswered chat message(s) waiting in " + repo.Root() + ". Run `local-review chat`.\n"
+	if out := watchAtStart(t, repo); out != want {
+		t.Fatalf("got %q\nwant %q", out, want)
+	}
+}
