@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kouui/local-review/internal/anchor"
 	"github.com/kouui/local-review/internal/review"
 )
 
@@ -471,4 +472,89 @@ func (e *env) do2(method, body string) (int, map[string]any) {
 	var v map[string]any
 	json.Unmarshal([]byte(b), &v)
 	return code, v
+}
+
+// A comment or chat reference made on a file before it counted as secret-looking keeps the text
+// it was made on in the state (a line and its context, a quote), but the page and the agent's
+// list are shown where it was and none of that text: in the comments, the chat and the archive.
+func TestCommentsOnSecretFilesShowNoneOfTheirText(t *testing.T) {
+	e := withIgnored(t)
+	for _, body := range []string{
+		`{"file": "Foo.kt", "side": "new", "line": 6, "body": "a line"}`,
+		`{"file": "Foo.kt", "side": "new", "line": 6, "start_line": 4, "body": "a range"}`,
+		`{"body": "a quote", "target": {"path": "Foo.kt"}, "selector": {"type": "file"}}`,
+	} {
+		if code, v := e.post("/api/comments", body); code != 200 {
+			t.Fatalf("%s: %d %v", body, code, v)
+		}
+	}
+	e.post("/api/submit", `{}`)
+	e.post("/api/chat", `{"body": "And this?", "ref": {"file": "Foo.kt", "side": "new", "line": 2}}`)
+	secret := []string{"PRIVATE"}
+	old := "old"
+	err := e.repo.Store.Update(func(st *review.State) error {
+		locs := []*review.Location{&st.Chat[0].Ref.Value.Location}
+		for _, c := range st.Comments {
+			locs = append(locs, &c.Location)
+		}
+		for _, l := range locs {
+			l.Target.Path = "config/prod.pem"
+			if a := l.Selector.Anchor; a != nil {
+				a.LineText, a.Before, a.After = "PRIVATE line", secret, secret
+				if a.RangeText != nil {
+					a.RangeText = []string{"PRIVATE 4", "PRIVATE 5", "PRIVATE line"}
+				}
+			}
+		}
+		st.Comments[1].Target.Side = &old
+		st.Comments[2].Selector = &anchor.Selector{Type: anchor.TypeTextQuote,
+			Quote: &anchor.Quote{Exact: "PRIVATE quote", Prefix: "PRIVATE", Suffix: "PRIVATE", Position: 30}}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := e.do("GET", "/api/comments", "", nil)
+	if strings.Contains(body, "PRIVATE") {
+		t.Fatalf("comments show a secret's text: %s", body)
+	}
+	_, v := e.get("/api/comments")
+	sel := v["comments"].([]any)[1].(map[string]any)["selector"].(map[string]any)
+	if sel["line"] != 6.0 || sel["span"] != 3.0 || v["comments"].([]any)[2].(map[string]any)["selector"].(map[string]any)["position"] != 30.0 {
+		t.Fatalf("where the comments are is lost: %v", v["comments"])
+	}
+	var out strings.Builder
+	if err := e.repo.List(&out, review.ListOptions{All: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.repo.ShowChat(&out, review.ChatOptions{All: true}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "PRIVATE") || strings.Contains(out.String(), "```") || !strings.Contains(out.String(), "config/prod.pem") {
+		t.Fatalf("list and chat show a secret's text, or an empty excerpt of it:\n%s", out.String())
+	}
+	if raw, _ := os.ReadFile(e.repo.Store.StatePath()); !strings.Contains(string(raw), "PRIVATE line") {
+		t.Fatal("the state lost what the comments were made on")
+	}
+
+	for _, c := range v["comments"].([]any) {
+		e.post("/api/comments/"+c.(map[string]any)["id"].(string)+"/status", `{"status": "resolved"}`)
+	}
+	if _, err := e.repo.PostAgentChat("It is a key.", "agent", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.repo.Clean(review.CleanOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ = e.do("GET", "/api/archive", "", nil)
+	if strings.Contains(body, "PRIVATE") || !strings.Contains(body, "config/prod.pem") {
+		t.Fatalf("the archive shows a secret's text: %s", body)
+	}
+	out.Reset()
+	if err := e.repo.ListArchived(&out, false); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "PRIVATE") || !strings.Contains(out.String(), "config/prod.pem") {
+		t.Fatalf("list --archived shows a secret's text:\n%s", out.String())
+	}
 }

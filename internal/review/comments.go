@@ -546,13 +546,36 @@ func (cc *contentCache) has(branch, rev, path string) bool {
 	return ok
 }
 
+// redact leaves out what a location keeps of its file's text (a line's text and context, a
+// quote, an element's text) when the file is never shown (in .git, secret-looking; see
+// workspace/visible.go): a comment made on one before it was refused keeps where it was, but
+// shows none of its lines. For output only: a state redacted is never saved.
+func (l *Location) redact() {
+	if l.Type() == "" || workspace.Denied(l.Target.Path) == nil {
+		return
+	}
+	s := &anchor.Selector{Type: l.Selector.Type}
+	if a := l.Selector.Anchor; a != nil {
+		s.Anchor = &anchor.Anchor{Line: a.Line, Before: []string{}, After: []string{}, Span: a.Span}
+	}
+	if q := l.Selector.Quote; q != nil {
+		s.Quote = &anchor.Quote{Position: q.Position}
+	}
+	if e := l.Selector.Element; e != nil {
+		s.Element = &anchor.Element{CSS: e.CSS, Tag: e.Tag}
+	}
+	l.Selector = s
+}
+
 // annotate works out where each location is now in its own target (current_line, current_start)
 // and whether it is gone (outdated): a range follows its last line, a quote its text; a file is
-// there while the file exists. Locations on a fixed revision stay where they were made.
+// there while the file exists. Locations on a fixed revision stay where they were made. What a
+// location keeps of a file that is never shown is left out (see redact).
 func (r *Repo) annotate(items []anchored) {
 	cache := &contentCache{r: r, files: map[[3]string]*anchor.Content{}, exists: map[[3]string]bool{}}
 	for _, it := range items {
 		loc := it.location()
+		loc.redact()
 		if loc.Type() == "" {
 			it.annotate(&Annotation{})
 			continue
