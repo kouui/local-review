@@ -127,7 +127,8 @@
   <button class="tool" onclick={refresh} title={t('header.refreshTitle')} aria-label={t('header.refresh')}>
     <span class="ic"><Icon name="refresh" /></span><span class="txt">{t('header.refresh')}</span>
   </button>
-  <button class="tool chat-toggle" onclick={() => ui.setChatOpen(!ui.chatOpen)} title={t('header.chatTitle')} aria-label={t('header.chat')}>
+  <button class="tool chat-toggle" onclick={() => ui.setChatOpen(!ui.chatOpen)} title={t('header.chatTitle')}
+          aria-label={!ui.chatOpen && unread ? `${t('header.chat')} ${unread}` : t('header.chat')}>
     <span class="ic"><Icon name="chat" /></span><span class="txt">{t('header.chat')}</span>
     {#if !ui.chatOpen && unread}<span class="badge-cnt">{unread}</span>{/if}
   </button>

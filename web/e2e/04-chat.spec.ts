@@ -54,3 +54,18 @@ test('ask in chat about lines, then make it a review comment', async ({ page }) 
   await msg.locator('.ref-chip').click();
   await expect(calc.locator('tr.ln[data-n="21"]')).toHaveClass(/sel/);
 });
+
+test('the chat button names the unread count while the chat is closed', async ({ page }) => {
+  await open(page); // a new page has seen none of the agent's answers, such as the one above
+  const button = page.locator('header .chat-toggle');
+  const badge = button.locator('.badge-cnt');
+  await expect(badge).toHaveText(/^\d+$/);
+  await expect(button).toHaveAccessibleName(`聊天 ${await badge.textContent()}`);
+  await button.click();
+  await expect(page.getByTestId('chat')).toBeVisible();
+  await expect(badge).toHaveCount(0);
+  await expect(button).toHaveAccessibleName('聊天');
+  await button.click();
+  await expect(page.getByTestId('chat')).toBeHidden();
+  await expect(button).toHaveAccessibleName('聊天');
+});
