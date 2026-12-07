@@ -194,7 +194,8 @@
   .js { display: flex; gap: 4px; align-items: center; color: var(--muted); cursor: pointer; }
   .pv { display: flex; height: calc(100vh - var(--header-h) - 160px); min-height: 420px; }
   iframe, .frame { flex: 1; min-width: 0; border: none; background: #fff; }
-  .cards { width: 380px; flex-shrink: 0; overflow: auto; padding: 8px 10px; border-left: 1px solid var(--border); background: var(--panel); }
+  /* At most half the preview, so that a narrow window still shows the page. */
+  .cards { width: 380px; max-width: 50%; flex-shrink: 0; overflow: auto; padding: 8px 10px; border-left: 1px solid var(--border); background: var(--panel); }
   .card { position: relative; padding-left: 28px; cursor: pointer; border-radius: 8px; }
   .card.flash { animation: flash .5s ease-in-out 3; }
   @keyframes flash { 50% { background: rgba(255, 140, 0, .25); } }

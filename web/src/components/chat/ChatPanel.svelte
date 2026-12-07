@@ -1,12 +1,15 @@
 <script lang="ts">
-  // Chat with the agent, docked on the right. Messages go to the agent straight away.
+  // Chat with the agent, on the right. Messages go to the agent straight away. It sits beside the diff
+  // where that leaves the diff at least 640px, and over it where it doesn't (see the style below);
+  // over it, Escape closes it too. Closed from inside, it gives the focus to the header's button.
   import { t } from '../../lib/i18n/index.svelte';
-  import { autofocus } from '../../lib/actions';
+  import { autofocus, focusToggle } from '../../lib/actions';
   import { placeRequest, placeText, revTag } from '../../lib/location';
   import { useApp } from '../../lib/state/app.svelte';
   import ChatMessage from './ChatMessage.svelte';
 
   const { review, diff, ui } = useApp();
+  let section: HTMLElement;
   let log: HTMLDivElement;
   let sending = $state(false);
   let error = $state('');
@@ -28,6 +31,19 @@
     void review.chatWorking;
     if (nearBottom) log.scrollTop = log.scrollHeight;
   });
+
+  function close() {
+    ui.setChatOpen(false);
+    focusToggle('chat');
+  }
+  /** Whether it is over the diff: the style below says so where it puts it there. */
+  const over = () => getComputedStyle(section).getPropertyValue('--over').trim() === '1';
+  function onKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented && over()) {
+      e.preventDefault();
+      close();
+    }
+  }
 
   async function send(text?: string) {
     const fromInput = text === undefined;
@@ -62,13 +78,15 @@
   }
 </script>
 
-<section class="chat" aria-label={t('chat.aria')} data-testid="chat">
+<!-- Escape from anywhere in it (see onKeydown). -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<section class="chat" bind:this={section} aria-label={t('chat.aria')} onkeydown={onKeydown} data-testid="chat">
   <div class="chat-head">
     <strong>{t('chat.title')}</strong>
     <span class="status" class:on title={on ? t('chat.statusOnTitle') : t('chat.statusOffTitle')}>
       <span class="dot"></span><span>{review.chatWorking ? t('chat.working') : review.watching ? t('chat.watching') : t('chat.notWatching')}</span>
     </span>
-    <button class="link" onclick={() => ui.setChatOpen(false)} title={t('chat.close')} aria-label={t('chat.close')}>✕</button>
+    <button class="link" onclick={close} title={t('chat.close')} aria-label={t('chat.close')}>✕</button>
   </div>
   <div class="log" bind:this={log} data-testid="chat-log">
     {#if review.chat.length}
@@ -98,8 +116,14 @@
 </section>
 
 <style>
-  .chat { position: sticky; top: var(--header-h); width: var(--chat-w, 420px); flex-shrink: 0; height: calc(100vh - var(--header-h));
-          display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--bg); }
+  .chat { --w: min(var(--chat-w, 420px), 100vw - 32px); position: sticky; top: var(--header-h); width: var(--w); flex-shrink: 0;
+          height: calc(100vh - var(--header-h)); display: flex; flex-direction: column; border-left: 1px solid var(--border);
+          background: var(--bg); }
+  /* Beside the diff (the window less the file tree: Shell's .work) it would leave the diff less
+     than 640px: over it instead, taking no room (the negative margin), above the file headers. */
+  @container work (width < 1060px) {
+    .chat { --over: 1; margin-left: calc(-1 * var(--w)); z-index: 6; box-shadow: -8px 0 24px var(--shade); }
+  }
   .chat-head { display: flex; gap: 8px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--border);
                background: var(--panel); font-size: 13px; }
   .chat-head strong { font-weight: 600; }

@@ -12,6 +12,8 @@
     "Microsoft YaHei", "Noto Sans CJK SC", Helvetica, Arial, sans-serif;
   --mono: "SF Mono", ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
   --header-h: 52px;
+  /* The shadow a panel over the content (the chat, the file tree in a narrow window) casts. */
+  --shade: rgba(0, 0, 0, .2);
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -22,6 +24,7 @@
     --del-bg: rgba(248, 81, 73, .10); --del-num: rgba(248, 81, 73, .20); --del-sign: #f85149;
     --hunk-bg: rgba(56, 139, 253, .08); --hunk-fg: #8b949e;
     --accent: #4493f8; --primary: #238636; --warn: #d29922; --warn-bg: #272115; --danger: #f85149; --draft: #ab7df8;
+    --shade: rgba(0, 0, 0, .55);
   }
 }
 * { box-sizing: border-box; }

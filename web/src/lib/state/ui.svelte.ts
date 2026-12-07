@@ -30,12 +30,28 @@ export interface CommentForm {
 
 const FILES_W_KEY = 'lr:files-width';
 const SBS_KEY = 'lr:side-by-side';
+/**
+ * Windows narrower than this don't have the file tree beside the diff: there it starts closed and
+ * opens over the content (filesOverlay). Beside it the tree, at its default 300px, would leave the
+ * diff less than the 640px the chat leaves it (ChatPanel) below 941px, or a few pixels more with
+ * a scrollbar that takes room (a media query's width includes it).
+ */
+export const NARROW = '(max-width: 959.98px)';
 
 export type Banner = { key: Key; params?: Params; reload: boolean } | null;
 
 export class UiStore {
   display = $state<Display>('diff');
+  /** Whether the file tree is shown beside the diff in a wide window: remembered per repo. */
   filesShown = $state(true);
+  /** A window narrower than NARROW: the file tree opens over the content, not beside it. */
+  narrow = $state(false);
+  /**
+   * The file tree opened over the content in a narrow window. Not remembered: it starts closed,
+   * closes again when a file is picked (or with a click beside it, Escape, ☰ or f), and a window
+   * crossing NARROW either way closes it, leaving filesShown for wide windows as it was.
+   */
+  filesOverlay = $state(false);
   filesWidth = $state<number | null>(null);
   /** Global, like the file list width: a way of reading diffs, not a per-repo setting. */
   sideBySide = $state(false);
@@ -69,6 +85,17 @@ export class UiStore {
     this.sideBySide = getGlobal(SBS_KEY) === '1';
     const w = +(getGlobal(FILES_W_KEY) ?? '') || null;
     this.filesWidth = w;
+    const narrow = typeof matchMedia === 'function' ? matchMedia(NARROW) : null;
+    this.narrow = narrow?.matches ?? false;
+    narrow?.addEventListener('change', (e) => {
+      this.narrow = e.matches;
+      this.filesOverlay = false;
+    });
+  }
+
+  /** Whether the file tree is on the page, beside the diff or over it. */
+  get filesOpen(): boolean {
+    return this.narrow ? this.filesOverlay : this.filesShown;
   }
 
   setDisplay(d: Display) {
@@ -76,9 +103,19 @@ export class UiStore {
     this.prefs.set('display', d);
   }
 
+  /** Shows or hides the file tree: beside the diff (remembered), or over it in a narrow window. */
   toggleFiles() {
+    if (this.narrow) {
+      this.filesOverlay = !this.filesOverlay;
+      return;
+    }
     this.filesShown = !this.filesShown;
     this.prefs.set('files', this.filesShown ? '1' : '0');
+  }
+
+  /** Closes the file tree opened over the content (a file was picked in it, say). */
+  closeFilesOverlay() {
+    this.filesOverlay = false;
   }
 
   setFilesWidth(px: number | null, save = false) {

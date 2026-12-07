@@ -12,7 +12,7 @@
   import TrashDialog from '../files/TrashDialog.svelte';
 
   let { aside }: { aside: HTMLElement | undefined } = $props();
-  const { snap, prefs } = useApp();
+  const { snap, prefs, ui } = useApp();
   let filter = $state('');
   let closedVersion = $state(0);
 
@@ -223,7 +223,7 @@
 {#snippet fileRow(node: FileNode<string>, depth: number)}
   <a href="#{encodeURIComponent(node.path)}" class="file" class:current={snap.selected === node.path} style:padding-left="{8 + depth * 14}px"
      title={node.path} data-path={node.path} draggable={snap.writable ? 'true' : undefined}
-     onclick={(e) => { e.preventDefault(); void snap.open(node.path); }}>
+     onclick={(e) => { e.preventDefault(); ui.closeFilesOverlay(); void snap.open(node.path); }}>
     <span class="name" data-content>{node.name}</span>
     {#if snap.writable && snap.dirty && snap.editing?.path === node.path}<span class="dirty" title={t('editor.unsaved')}>●</span>{/if}
   </a>

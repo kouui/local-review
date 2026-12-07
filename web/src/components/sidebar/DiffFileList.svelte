@@ -75,6 +75,7 @@
   function pick(e: MouseEvent, f: FileDiff) {
     if (e.metaKey || e.ctrlKey || e.shiftKey) return;
     e.preventDefault();
+    ui.closeFilesOverlay();
     void revealFile(app, f);
   }
 

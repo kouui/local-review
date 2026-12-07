@@ -28,7 +28,7 @@
 </dialog>
 
 <style>
-  dialog { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--fg); width: 560px; padding: 20px; }
+  dialog { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--fg); width: 560px; max-width: calc(100vw - 32px); padding: 20px; }
   dialog::backdrop { background: rgba(0, 0, 0, .4); }
   h3 { margin-top: 0; font-size: 16px; font-weight: 600; }
   p { overflow-wrap: anywhere; }
