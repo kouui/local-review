@@ -28,29 +28,25 @@ local-review serve --base main    # 不加 --base 时以 origin/HEAD 为基准
 
 ## 接入 agent
 
-把下面这段贴进 `CLAUDE.md`（或 `AGENTS.md`；任何能跑 shell 命令的 agent 都能照做）：
+开始 review 时，在对话中把下面的说明发给 agent；`local-review prompt` 会打印这段说明。在能用 `!` 运行 shell 命令的 agent（例如 Claude Code）中，直接输入 `! local-review prompt`：命令的输出会进入对话，agent 就收到了这段说明。
 
-```markdown
-我在 local-review 里 review 你的改动，讨论只由我来解决。请在后台运行 `local-review watch --once`，
-不要放在前台（它会阻塞你，直到我发来内容或命令超时）。它打印一行并退出时，
-按下面的方式处理它报告的内容，处理完再在后台重新启动它。
-- 有新的 review 或回复：运行 `local-review list`，修改代码，并用
-  `local-review reply <id> -m "..."` 回复每一条评论（改了代码就加 --addressed）。
-- 有聊天消息：运行 `local-review chat`，用 `local-review chat -m "..."` 回答。
+```text
+I review your changes in local-review, and only I resolve threads. Run `local-review watch --once`
+in the background, not in the foreground (it would block you until I send something, or hit a timeout).
+When it prints a line and exits, handle what it reports as below, then start it again in the background.
+- a review or a reply: run `local-review list`, make the changes, and answer every comment with
+  `local-review reply <id> -m "..."` (add --addressed when you changed the code).
+- a chat message: run `local-review chat` and answer with `local-review chat -m "..."`.
 ```
 
-用 Claude Code 的话，也可以把下面的 hook 加进 `.claude/settings.json`，让你发的每条 prompt 都附带一条提醒，说明有什么在等 agent 处理：
+说明是英文的，任何能跑 shell 命令的 agent 都能照做。它只在 review 时需要，所以在开始 review 时发给 agent，而不是让每次会话都加载它。想随时取用的话，可以自己把输出存成 skill：加上所用工具需要的头部，放进自己的 skills 目录、plugin 或 marketplace。
 
-```json
-{"hooks": {"UserPromptSubmit": [
-  {"hooks": [{"type": "command", "command": "local-review status --hook"}]}
-]}}
-```
+`local-review status --hook` 也可以用作 Claude Code 的 `UserPromptSubmit` hook，在你发的每条 prompt 里附带一条提醒，说明有什么在等 agent 处理；不推荐使用。
 
 ## 工作原理
 
 1. **你** 在浏览器里评论并提交，或者在聊天里提问。这些都写进仓库 git 目录下的一个状态文件。
-2. **agent** 在后台运行 `local-review watch --once`，它一退出 agent 就知道有新内容，用 `local-review list` 或 `local-review chat` 读取，改代码，再用 `local-review reply` 或 `local-review chat -m` 回复，然后重新启动 watch。watch 启动时如果已有待处理的内容，会立即报告。
+2. **agent** 按 `local-review prompt` 打印的说明，在后台运行 `local-review watch --once`，它一退出 agent 就知道有新内容，用 `local-review list` 或 `local-review chat` 读取，改代码，再用 `local-review reply` 或 `local-review chat -m` 回复，然后重新启动 watch。watch 启动时如果已有待处理的内容，会立即报告。
 3. **页面** 几秒内就显示出回复。你可以解决讨论，也可以继续回复，把它打回给 agent。
 
 ## 功能
@@ -73,6 +69,7 @@ local-review serve --base main    # 不加 --base 时以 origin/HEAD 为基准
 |---|---|
 | `local-review serve --base main --no-open` | 为当前 worktree 提供 review 页面（`serve` 是默认命令） |
 | `local-review watch --once` | 先打印正在等待处理的内容，之后每有新的 review 提交、回复或聊天消息就打印一行（`--once`：报告一次就退出；agent 在后台运行它，处理完再重新启动） |
+| `local-review prompt` | 以纯文本打印开始 review 时要发给 agent 的说明 |
 | `local-review list --all --json` | 以 Markdown 或 JSON（[schema](docs/schema/comments-v2.schema.json)）列出未处理的评论；`--all` 连已回复的也列出；`--archived`：`clean` 归档的内容 |
 | `local-review reply <id> --addressed -m "Fixed"` | 回复评论；`--addressed`：已改代码；不带 `-m` 时从 stdin 读 |
 | `local-review chat -m "..." --suggest "Add a test"` | 回答聊天（`-m -` 从 stdin 读）；不带 `-m` 时打印聊天记录；`--working`：表示正在处理 |
