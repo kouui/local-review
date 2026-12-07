@@ -79,3 +79,10 @@ export async function dropComments(ids: string[]) {
     else if (c.status !== 'resolved') await api(`/api/comments/${c.id}/status`, { status: 'resolved' });
   }
 }
+
+/** Picks the interface language with the switcher in the header. */
+export async function pickLang(page: Page, lang: 'zh' | 'en' | 'ja') {
+  await page.getByTestId('lang').click();
+  await page.getByTestId(`lang-${lang}`).click();
+  await expect(page.getByTestId(`lang-${lang}`)).toBeHidden(); // the menu closed
+}

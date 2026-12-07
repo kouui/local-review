@@ -1,7 +1,7 @@
 // Screenshots for a reviewer of this change, taken only when EVIDENCE_DIR is set.
 import { expect, test } from '@playwright/test';
 import { join } from 'node:path';
-import { CALC, cli, env, file, open, setMode } from './helpers';
+import { CALC, cli, env, file, open, pickLang, setMode } from './helpers';
 
 const dir = process.env.EVIDENCE_DIR;
 test.skip(!dir, 'set EVIDENCE_DIR to take screenshots');
@@ -39,7 +39,7 @@ test('screenshots', async ({ page }) => {
   await shot('4-chat-agent-answer-suggestions-zh.png');
   await page.locator('body').press('c');
 
-  await page.getByTestId('lang-en').click();
+  await pickLang(page, 'en');
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect(page.getByRole('button', { name: 'Refresh' })).toBeVisible();
   await shot('5-diff-en.png');

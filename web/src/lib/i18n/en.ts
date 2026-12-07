@@ -20,6 +20,8 @@ export const en: Dict = {
   'header.chatTitle': 'Chat with the agent (c)',
   'header.submit': 'Submit review',
   'header.submitN': 'Submit review ({n})',
+  'header.submitShort': 'Submit',
+  'header.submitShortN': 'Submit ({n})',
   'counts.drafts': '{n} draft',
   'counts.open': '{n} open',
   'counts.waiting': '{n} awaiting you',

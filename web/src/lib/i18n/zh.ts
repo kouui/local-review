@@ -20,6 +20,8 @@ export const zh = {
   'header.chatTitle': '与 agent 聊天 (c)',
   'header.submit': '提交 review',
   'header.submitN': '提交 review（{n}）',
+  'header.submitShort': '提交',
+  'header.submitShortN': '提交（{n}）',
   'counts.drafts': '{n} 条草稿',
   'counts.open': '{n} 条待处理',
   'counts.waiting': '{n} 条等你查看',
