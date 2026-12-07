@@ -94,7 +94,7 @@
 </dialog>
 
 <style>
-  dialog { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--fg); width: 520px; padding: 20px; }
+  dialog { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--fg); width: 520px; max-width: calc(100vw - 32px); padding: 20px; }
   dialog::backdrop { background: rgba(0, 0, 0, .4); }
   h3 { margin-top: 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
   p { overflow-wrap: anywhere; }
