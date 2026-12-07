@@ -187,11 +187,22 @@ post "/api/comments/$line/status" '{"status":"resolved"}' >/dev/null
 out="$(local-review clean --dry-run)"
 echo "$out"
 [ -f .git/local-review/state.json ] || fail "clean --dry-run changed the state"
+# The chat up to the agent's last answer is archived; the reviewer's message after it waits.
+expect "$out" "Would archive 5 chat message(s), keep 1 unanswered." "clean --dry-run counts the chat"
+[ -f .git/local-review/archive.json ] && fail "clean --dry-run wrote the archive"
 out="$(local-review clean $portflag)"
 echo "$out"
 expect "$out" "Stopped serving this worktree's review" "clean detaches the worktree"
 [ -f .git/local-review/archive.json ] || fail "clean archived nothing"
+expect "$out" "Archived 5 chat message(s), kept 1 unanswered." "clean archives the answered chat"
 expect "$(cat .git/local-review/archive.json)" "$line" "clean archives the resolved thread"
+expect "$(cat .git/local-review/archive.json)" '"kind": "chat"' "clean archives the answered chat"
+expect "$(cat .git/local-review/archive.json)" "You're welcome." "clean archives the answered chat"
+out="$(local-review chat --all)"
+expect "$out" "(1 unanswered)" "clean keeps the unanswered chat"
+expect "$out" "One more thing: add a test." "clean keeps the unanswered chat"
+case "$out" in *"Thanks!"*) echo "$out" >&2; fail "clean kept answered chat" ;; esac
+expect "$(local-review status --hook)" "1 unanswered chat message(s)" "status --hook after clean"
 expect "$(local-review list --all)" "## $file · replied ·" "clean keeps unresolved threads"
 out="$(local-review worktrees $portflag)"
 case "$out" in *tipcalc*) echo "$out" >&2; fail "worktree still served after clean" ;; esac
@@ -201,8 +212,10 @@ post /api/comments '{"target":{"path":"build.gradle.kts"},"selector":{"type":"fi
 if out="$(local-review clean --all $portflag 2>&1)"; then echo "$out" >&2; fail "clean --all discarded a draft without --force"; fi
 echo "$out"
 expect "$out" "pass --force" "clean --all with a draft"
+expect "$out" "1 unanswered chat message(s)" "clean --all with a chat message waiting"
 local-review clean --all --force $portflag
 expect "$(local-review list --all)" "No open review comments." "clean --all --force discards the rest"
+expect "$(local-review chat)" "The chat is empty." "clean --all --force empties the chat"
 
 step "local-review detach"
 local-review serve --no-open --base main $portflag

@@ -58,3 +58,43 @@ describe('comments-v2 schema', () => {
     for (const c of bad) expect(validate([c]), JSON.stringify(c)).toBe(false);
   });
 });
+
+// archive.json (docs/schema/archive-v2.schema.json): the threads and chat messages `clean` took
+// out of state.json.
+const archiveSchema = JSON.parse(readFileSync(resolve(__dirname, '../../docs/schema/archive-v2.schema.json'), 'utf8'));
+const archiveAjv = new Ajv2020({ allErrors: true, strict: true });
+archiveAjv.addSchema(schema);
+const validateArchive = archiveAjv.compile(archiveSchema);
+const archived = '2026-12-07T10:00:00+00:00';
+const strip = ({ current_line: _l, current_start: _s, outdated: _o, ...c }: Record<string, unknown>) => ({ ...c, archived_at: archived });
+
+describe('archive-v2 schema', () => {
+  const at = '2026-12-06T06:41:00+00:00';
+  const chat = [
+    { kind: 'chat', id: 'm1a2b3c', author: 'reviewer', body: 'Why 42?', at, branch: null,
+      ref: { target: { path: 'Foo.kt', rev: 'worktree', side: 'new' }, selector: lines, branch: null }, archived_at: archived },
+    { kind: 'chat', id: 'm4d5e6f', author: 'agent', body: 'The answer.', at, suggestions: ['Name it'], archived_at: archived },
+    { kind: 'chat', id: 'm7a8b9c', author: 'reviewer', body: 'Thanks', at, branch: 'feature/a', ref: null, archived_at: archived },
+  ];
+
+  it('accepts archived threads, from an archive written before chat was archived, and chat messages', () => {
+    const entries = [...ok.map(strip), ...chat];
+    const valid = validateArchive(entries);
+    expect(validateArchive.errors ?? []).toEqual([]);
+    expect(valid).toBe(true);
+    expect(validateArchive(ok.map(strip))).toBe(true); // threads only, as before
+  });
+
+  it('refuses what clean never writes', () => {
+    const bad: unknown[] = [
+      { ...ok[1] }, // no archived_at, and where it is now is not archived
+      { ...strip(ok[1]), kind: 'comment' }, // a thread has no kind
+      { ...chat[0], archived_at: undefined },
+      { ...chat[0], kind: 'note' },
+      { ...chat[1], current_line: 3 },
+      { ...chat[0], ref: { ...chat[0].ref, current_line: 8 } }, // a ref is kept as state.json has it
+      { ...chat[1], suggestions: 'Name it' },
+    ];
+    for (const e of bad) expect(validateArchive([JSON.parse(JSON.stringify(e))]), JSON.stringify(e)).toBe(false);
+  });
+});

@@ -78,13 +78,13 @@ With Claude Code you can also add this hook to `.claude/settings.json`, so each 
 | `local-review chat -m "..." --suggest "Add a test"` | Answer the chat (`-m -` reads stdin); without `-m`, print it; `--working`: show you're on it |
 | `local-review status --hook` | Comment counts; with `--hook`, a reminder only when something is waiting |
 | `local-review worktrees` | The worktrees the server serves; `local-review detach` stops serving this one |
-| `local-review clean --dry-run` | Archive resolved threads, drop old snapshots, stop serving; `--all --force` discards everything |
+| `local-review clean --dry-run` | Archive resolved threads and answered chat (unanswered messages stay), drop old snapshots, stop serving; `--all --force` discards everything |
 
 ## Your code stays local
 
 The server listens on 127.0.0.1 only and makes no outbound requests. Nothing is committed or pushed:
 
-- `<git-dir>/local-review/state.json` holds a worktree's comments, reviews and chat (with `archive.json` and `trash/` next to it);
+- `<git-dir>/local-review/state.json` holds a worktree's comments, reviews and chat (with [`archive.json`](docs/schema/archive-v2.schema.json) and `trash/` next to it);
 - `refs/local-review/<review-id>` snapshots the working tree at each submitted review, for "since your last review" (your index and stash are untouched);
 - `~/.local-review/worktrees.json` (or `$LOCAL_REVIEW_HOME`) lists the worktrees the server brings back after a restart.
 
