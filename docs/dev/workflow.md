@@ -2,6 +2,8 @@
 
 记录 P0–P5 重构（父 issue #1）中用过的工作方式，下次按同样的方式继续开发。
 
+本仓库原是 fork，2026-12 迁成独立仓库。#1–#49 按原编号从旧仓库 [kouui/local-review-archive](https://github.com/kouui/local-review-archive) 迁来；其中原来是 PR 的编号，在这里是标题以 `PR:` 开头的已关闭 issue，审阅讨论留在旧仓库对应的 PR 里。
+
 ## 角色
 
 - **主会话（协调者）**：拆分任务、写 agent 的任务说明、核对结果、建 PR、回复 review、合并。自己不写功能代码，也不修 review 指出的问题。
