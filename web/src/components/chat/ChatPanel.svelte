@@ -2,12 +2,15 @@
   // Chat with the agent, on the right. Messages go to the agent straight away. It sits beside the diff
   // where that leaves the diff at least 640px, and over it where it doesn't (see the style below);
   // over it, Escape closes it too. Closed from inside, it gives the focus to the header's button.
+  // "Archived" in its head shows, in place of the chat, what `local-review clean` archived
+  // (ArchiveView): read-only, so without the box to write in. It starts on the chat each time.
   import { t } from '../../lib/i18n/index.svelte';
   import { autofocus, focusToggle } from '../../lib/actions';
   import { placeRequest, placeText, revTag } from '../../lib/location';
   import { useApp } from '../../lib/state/app.svelte';
   import { lastAnswer } from '../../lib/state/review.svelte';
   import ChatMessage from './ChatMessage.svelte';
+  import ArchiveView from './ArchiveView.svelte';
 
   const { review, diff, ui } = useApp();
   let section: HTMLElement;
@@ -15,6 +18,7 @@
   let sending = $state(false);
   let error = $state('');
   let nearBottom = true;
+  let archived = $state(false);
 
   const answer = $derived(lastAnswer(review.chat));
   const last = $derived(review.chat[review.chat.length - 1]);
@@ -25,13 +29,20 @@
   $effect.pre(() => {
     void review.chat;
     void review.chatWorking;
-    if (log) nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+    if (log && !archived) nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
   });
   $effect(() => {
     void review.chat;
     void review.chatWorking;
-    if (nearBottom) log.scrollTop = log.scrollHeight;
+    if (nearBottom && !archived) log.scrollTop = log.scrollHeight;
   });
+
+  /** Shows the archive, or the chat again (at its end, as it opens). */
+  function toggleArchived() {
+    archived = !archived;
+    nearBottom = true;
+    log.scrollTop = 0;
+  }
 
   function close() {
     ui.setChatOpen(false);
@@ -83,14 +94,23 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section class="chat" bind:this={section} aria-label={t('chat.aria')} onkeydown={onKeydown} data-testid="chat">
   <div class="chat-head">
-    <strong>{t('chat.title')}</strong>
-    <span class="status" class:on title={on ? t('chat.statusOnTitle') : t('chat.statusOffTitle')}>
-      <span class="dot"></span><span>{review.chatWorking ? t('chat.working') : review.watching ? t('chat.watching') : t('chat.notWatching')}</span>
-    </span>
+    {#if archived}
+      <strong>{t('archive.title')}</strong>
+      <span class="status"><span>{t('archive.readOnly')}</span></span>
+    {:else}
+      <strong>{t('chat.title')}</strong>
+      <span class="status" class:on title={on ? t('chat.statusOnTitle') : t('chat.statusOffTitle')}>
+        <span class="dot"></span><span>{review.chatWorking ? t('chat.working') : review.watching ? t('chat.watching') : t('chat.notWatching')}</span>
+      </span>
+    {/if}
+    <button class="link archive-toggle" onclick={toggleArchived} aria-pressed={archived} data-testid="archive-toggle"
+            title={archived ? t('archive.backTitle') : t('archive.showTitle')}>{archived ? t('archive.back') : t('archive.show')}</button>
     <button class="link" onclick={close} title={t('chat.close')} aria-label={t('chat.close')}>✕</button>
   </div>
   <div class="log" bind:this={log} data-testid="chat-log">
-    {#if review.chat.length}
+    {#if archived}
+      <ArchiveView />
+    {:else if review.chat.length}
       {#each review.chat as m (m.id)}
         <ChatMessage {m} last={m === last} onsuggest={(s) => send(s)} />
       {/each}
@@ -103,6 +123,7 @@
       <div class="empty">{t('chat.empty')}</div>
     {/if}
   </div>
+  {#if !archived}
   <div class="compose" data-form>
     {#if ui.chatRef}
       {@const r = ui.chatRef}
@@ -114,6 +135,7 @@
       {#if error}<span class="err" data-content>{error}</span>{/if}
       <button class="primary" onclick={() => send()} disabled={sending}>{t('chat.send')}</button></div>
   </div>
+  {/if}
 </section>
 
 <style>
@@ -128,8 +150,10 @@
   .chat-head { display: flex; gap: 8px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--border);
                background: var(--panel); font-size: 13px; }
   .chat-head strong { font-weight: 600; }
-  .status { flex: 1; display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 12px; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+  .status { flex: 1; min-width: 0; display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 12px; }
+  .status > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .archive-toggle { font-size: 12px; white-space: nowrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex-shrink: 0; }
   .status.on .dot { background: var(--add-sign); }
   .log { flex: 1; overflow: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
   .empty { color: var(--muted); font-size: 13px; margin: auto 0; text-align: center; padding: 0 12px; }
