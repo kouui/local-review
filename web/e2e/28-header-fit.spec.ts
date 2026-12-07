@@ -5,7 +5,7 @@
 // with the same checks. What sticks below it (sidebar, chat, file headers) follows its height.
 // Comments in all three states are open, so the counts and the Submit button are at their longest.
 import { expect, test, type Page } from '@playwright/test';
-import { api, cli, dropComments, open, setMode } from './helpers';
+import { api, cli, dropComments, env, open, setMode } from './helpers';
 
 const LANGS = ['zh', 'en', 'ja'] as const;
 const WIDTHS = [1400, 1280, 1024];
@@ -163,5 +163,81 @@ for (const lang of LANGS) {
       }
     }
     expect(problems).toEqual([]);
+  });
+}
+
+/** The layout the header took and its height, and where what sticks below it sticks. */
+function layout(): string {
+  const h = document.querySelector('header')!;
+  const flags = ['compact', 'icons', 'wrap'].filter((f) => h.hasAttribute(`data-${f}`)).join('+') || 'full';
+  return `${flags} ${h.offsetHeight}px, --header-h ${getComputedStyle(document.documentElement).getPropertyValue('--header-h')}`;
+}
+
+// Turning the Snapshot to a revision or back to the working tree changes only which button is on
+// (its text goes bold) and the field's value: at a width where that decides the layout, the
+// header measures again, as it would after a resize.
+for (const lang of LANGS) {
+  test(`the header fits again when the Snapshot turns to a revision or back to the working tree (${lang})`, async ({ page }) => {
+    await page.addInitScript((l) => localStorage.setItem('lr:lang', l), lang);
+    await open(page);
+    await show(page, 'snapshot');
+    const working = page.getByTestId('snap-working');
+    const turn = async (toRev: boolean) => {
+      if (toRev) {
+        await page.getByTestId('snap-rev').fill(env.main.slice(0, 12));
+        await page.getByTestId('snap-rev').press('Enter');
+        await expect(working).not.toHaveClass(/\bon\b/);
+      } else {
+        await working.click();
+        await expect(working).toHaveClass(/\bon\b/);
+      }
+      await frame(page);
+    };
+    const at = async (width: number) => {
+      await page.setViewportSize({ width, height: 900 });
+      await frame(page);
+      return page.evaluate(layout);
+    };
+    try {
+      // Where the layout changes, showing a revision: a few pixels wider, the working tree's bold
+      // button may need the next layout.
+      await turn(true);
+      const edges: number[] = [];
+      let prev = { width: 1400, layout: await at(1400) };
+      for (let width = 1392; width >= 400; width -= 8) {
+        const now = await at(width);
+        if (now !== prev.layout) {
+          let [lo, hi] = [width, prev.width]; // lo lays out differently from hi
+          while (hi - lo > 1) {
+            const mid = (lo + hi) >> 1;
+            if ((await at(mid)) === prev.layout) hi = mid;
+            else lo = mid;
+          }
+          edges.push(hi);
+        }
+        prev = { width, layout: now };
+      }
+      expect(edges.length).toBeGreaterThan(0);
+      // At each width near them, turn one way or the other, then see what a resize makes of it.
+      const problems: string[] = [];
+      let rev = true;
+      for (const edge of edges) {
+        for (let width = edge - 1; width <= edge + 6; width++) {
+          await at(width);
+          rev = !rev;
+          await turn(rev);
+          const turned = await page.evaluate(layout);
+          await at(width + 200);
+          const resized = await at(width);
+          if (turned !== resized) problems.push(`${lang} ${width}px, to ${rev ? 'a revision' : 'the working tree'}: ${turned}; after a resize ${resized}`);
+        }
+      }
+      expect(problems).toEqual([]);
+    } finally {
+      await page.setViewportSize({ width: 1400, height: 900 });
+      if (!(await working.getAttribute('class'))?.match(/\bon\b/)) await working.click();
+      await expect(working).toHaveClass(/\bon\b/);
+      await page.locator('header .display button').last().click();
+    }
   });
 }

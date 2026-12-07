@@ -79,9 +79,10 @@
     // header's height, doesn't make it measure again.
     const resized = new ResizeObserver(fit);
     resized.observe(ruler);
-    // New text: a language, a mode, a picker, the counts.
+    // New text (a language, a mode, a picker, the counts), or a new class: a button going on turns
+    // its text bold. Not the data-* attributes fit() writes.
     const changed = new MutationObserver(fit);
-    changed.observe(header, { childList: true, subtree: true, characterData: true });
+    changed.observe(header, { childList: true, subtree: true, characterData: true, attributeFilter: ['class'] });
     void document.fonts?.ready.then(fit);
     fit();
     return () => {
