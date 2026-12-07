@@ -60,7 +60,7 @@ For Claude Code, also add this hook to `.claude/settings.json`: each prompt you 
 - **Snapshot view** of the working tree or any commit, with syntax highlighting, and a **rendered HTML preview** where you pick an element or select text to comment on.
 - **Edit in place**: a plain-text editor and file operations (new, rename/move, copy, delete to a restorable trash). Comments follow edits and renames.
 - **Many worktrees, one server**: run `local-review serve` in each; the first starts the server (port 7400), the others join it and appear in a switcher.
-- Dark mode (follows your system), Chinese, English and Japanese UI (follows your browser's language), shortcuts (`r` refresh, `[` `]` commits, `f` files, `s` side-by-side, `c` chat).
+- Dark mode (follows your system), Chinese, English and Japanese UI (follows your browser's language), shortcuts (`r` refresh, `[` `]` commits, `f` files, `s` side-by-side, `c` chat). In narrower windows (1024px and up work well) the chat opens over the diff instead of squeezing it, and below 960px so does the file tree.
 
 | Comment on a rendered page | Edit files without leaving the review |
 |---|---|
