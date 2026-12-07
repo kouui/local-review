@@ -33,7 +33,7 @@ local-review serve --base main    # --base を省略すると origin/HEAD がベ
 ```markdown
 あなたの変更は私が local-review でレビューし、スレッドを解決するのは私だけです。
 `local-review watch --once` をバックグラウンドで実行してください（フォアグラウンドでは、私が送るまであなたが止まるか、タイムアウトします）。
-1 行出力して終了したら、まずバックグラウンドで起動し直し（その間に私が送ったものを逃さないため）、それから対応してください:
+1 行出力して終了したら、以下のとおり対応し、終わったらバックグラウンドで起動し直してください。
 - レビューか返信: `local-review list` を実行して変更を行い、すべてのコメントに
   `local-review reply <id> -m "..."` で答えてください（コードを変更したら --addressed を付ける）。
 - チャットメッセージ: `local-review chat` を実行し、`local-review chat -m "..."` で答えてください。
@@ -50,7 +50,7 @@ Claude Code では次のフックを `.claude/settings.json` に追加するこ�
 ## 仕組み
 
 1. **あなた** がブラウザーでコメントして送信するか、チャットで質問します。内容はすべて、リポジトリの git ディレクトリにある状態ファイルに保存されます。
-2. **エージェント** はバックグラウンドで動かしている `local-review watch --once` が終了すると気付き、`local-review list` か `local-review chat` で読んでコードを編集し、`local-review reply` か `local-review chat -m` で答えます。
+2. **エージェント** はバックグラウンドで動かしている `local-review watch --once` が終了すると気付き、`local-review list` か `local-review chat` で読んでコードを編集し、`local-review reply` か `local-review chat -m` で答えてから、watch を起動し直します。起動時にすでに待っているものがあれば、watch はすぐに報告します。
 3. **ページ** には数秒で回答が表示されます。スレッドを解決するか、返信してエージェントに差し戻します。
 
 ## 機能
@@ -72,7 +72,7 @@ Claude Code では次のフックを `.claude/settings.json` に追加するこ�
 | コマンド | 内容 |
 |---|---|
 | `local-review serve --base main --no-open` | このワークツリーのレビューページを提供（`serve` がデフォルトのコマンド） |
-| `local-review watch --once` | レビューの送信、返信、チャットメッセージごとに 1 行出力（`--once`: 最初の 1 件で終了。エージェントはバックグラウンドで実行し、終了したら起動し直す） |
+| `local-review watch --once` | 待っているものを出力し、その後はレビューの送信、返信、チャットメッセージごとに 1 行出力（`--once`: 最初の報告で終了。エージェントはバックグラウンドで実行し、対応したら起動し直す） |
 | `local-review list --all --json` | 未対応のコメントを Markdown か JSON（[schema](docs/schema/comments-v2.schema.json)）で出力。`--all` で返信済みも含める |
 | `local-review reply <id> --addressed -m "Fixed"` | コメントに返信。`--addressed`: コードを変更した。`-m` がなければ標準入力から読む |
 | `local-review chat -m "..." --suggest "Add a test"` | チャットに回答（`-m -` で標準入力から）。`-m` がなければチャットを表示。`--working`: 作業中であることを示す |

@@ -33,7 +33,7 @@ Paste this into `CLAUDE.md` (or `AGENTS.md`; any agent that runs shell commands 
 ```markdown
 I review your changes in local-review, and only I resolve threads. Run `local-review watch --once`
 in the background, not in the foreground (it would block you until I send something, or hit a timeout).
-When it prints a line and exits, first start it again in the background (so nothing I send is missed), then:
+When it prints a line and exits, handle what it reports as below, then start it again in the background.
 - a review or a reply: run `local-review list`, make the changes, and answer every comment with
   `local-review reply <id> -m "..."` (add --addressed when you changed the code).
 - a chat message: run `local-review chat` and answer with `local-review chat -m "..."`.
@@ -50,7 +50,7 @@ With Claude Code you can also add this hook to `.claude/settings.json`, so each 
 ## How it works
 
 1. **You** comment in the browser and submit, or ask in the chat. It all goes to a state file in the repo's git directory.
-2. **The agent** runs `local-review watch --once` in the background and hears about it when that exits, reads it with `local-review list` or `local-review chat`, edits the code, and answers with `local-review reply` or `local-review chat -m`.
+2. **The agent** runs `local-review watch --once` in the background and hears about it when that exits, reads it with `local-review list` or `local-review chat`, edits the code, answers with `local-review reply` or `local-review chat -m`, and starts the watch again. A watch that starts while something is already waiting reports it at once.
 3. **The page** shows the answers within seconds. You resolve the thread, or reply to send it back to the agent.
 
 ## Features
@@ -72,7 +72,7 @@ With Claude Code you can also add this hook to `.claude/settings.json`, so each 
 | Command | What it does |
 |---|---|
 | `local-review serve --base main --no-open` | Serve this worktree's review page (`serve` is the default command) |
-| `local-review watch --once` | Print a line per submitted review, reply or chat message (`--once`: exit after the first; agents run it in the background and start it again) |
+| `local-review watch --once` | Print what is waiting, then a line per new review, reply or chat message (`--once`: exit after the first report; agents run it in the background and start it again) |
 | `local-review list --all --json` | Open comments as Markdown, or JSON ([schema](docs/schema/comments-v2.schema.json)); `--all` adds answered ones |
 | `local-review reply <id> --addressed -m "Fixed"` | Answer a comment; `--addressed`: the code changed; without `-m`, reads stdin |
 | `local-review chat -m "..." --suggest "Add a test"` | Answer the chat (`-m -` reads stdin); without `-m`, print it; `--working`: show you're on it |

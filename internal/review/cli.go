@@ -427,6 +427,18 @@ func (r *Repo) ShowChat(w io.Writer, o ChatOptions) error {
 	return nil
 }
 
+// Waiting counts what is waiting for the agent: open comments (submitted and not answered yet,
+// or reopened by a reviewer reply; drafts are still the reviewer's) and unanswered chat
+// messages. `status --hook` and `watch` both go by it, so they agree on when the agent has work.
+func Waiting(st *State) (open, chat int) {
+	for _, c := range st.Comments {
+		if c.Status == "open" {
+			open++
+		}
+	}
+	return open, len(Unanswered(st.Chat))
+}
+
 // Status prints comment counts per status and the unanswered chat count. With hook it prints a
 // reminder only when something is waiting for the agent.
 func (r *Repo) Status(w io.Writer, hook bool) error {
@@ -434,19 +446,19 @@ func (r *Repo) Status(w io.Writer, hook bool) error {
 	if err != nil {
 		return err
 	}
-	counts := map[string]int{}
-	for _, c := range st.Comments {
-		counts[c.Status]++
-	}
-	waiting := len(Unanswered(st.Chat))
+	open, waiting := Waiting(st)
 	if hook {
-		if counts["open"] > 0 {
-			fmt.Fprintf(w, "[local-review] %d open review comment(s) in this worktree. Run `local-review list` to see them.\n", counts["open"])
+		if open > 0 {
+			fmt.Fprintf(w, "[local-review] %d open review comment(s) in this worktree. Run `local-review list` to see them.\n", open)
 		}
 		if waiting > 0 {
 			fmt.Fprintf(w, "[local-review] %d unanswered chat message(s) in this worktree. Run `local-review chat` to read them.\n", waiting)
 		}
 		return nil
+	}
+	counts := map[string]int{}
+	for _, c := range st.Comments {
+		counts[c.Status]++
 	}
 	var parts []string
 	for _, k := range []string{"draft", "open", "replied", "addressed", "resolved"} {

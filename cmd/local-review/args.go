@@ -80,8 +80,8 @@ var commands = []command{
 		{long: "--dry-run", kind: flagOpt},
 		{long: "--port", kind: intOpt, metavar: "PORT", help: "the server to detach this worktree from (default 7400)"},
 	}},
-	{name: "watch", help: "print a line whenever a review, reply or chat message arrives (for agents)", opts: []opt{
-		{long: "--once", kind: flagOpt, help: "exit after the first event"},
+	{name: "watch", help: "print what is waiting, then a line per new review, reply or chat message (for agents)", opts: []opt{
+		{long: "--once", kind: flagOpt, help: "exit after the first report"},
 		{long: "--interval", kind: floatOpt, metavar: "INTERVAL", help: "poll interval in seconds"},
 	}},
 	{name: "version", help: "print the version of local-review"},
