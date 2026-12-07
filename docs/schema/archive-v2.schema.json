@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/kouui/local-review/docs/schema/archive-v2.schema.json",
+  "title": "local-review archive, state format 2",
+  "description": "<git-dir>/local-review/archive.json: what `local-review clean` took out of state.json, oldest first. Each clean appends the threads it archives, then the chat messages it archives in the order they were sent, all with the same archived_at. A thread is a comment as state.json has it (see comments-v2.schema.json) and has no kind; a chat message has kind \"chat\". Archives written before chat was archived hold threads only and are read and appended to as they are; entries archived from a version 1 state are converted to this shape when clean next writes the file.",
+  "type": "array",
+  "items": { "oneOf": [{ "$ref": "#/$defs/comment" }, { "$ref": "#/$defs/chat" }] },
+  "$defs": {
+    "comment": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "status": { "enum": ["draft", "open", "replied", "addressed", "resolved"] },
+        "review_id": { "type": ["string", "null"] },
+        "created_at": { "type": "string" },
+        "author": { "type": "string" },
+        "body": { "type": "string" },
+        "replies": { "type": "array", "items": { "$ref": "comments-v2.schema.json#/$defs/reply" } },
+        "target": { "oneOf": [{ "$ref": "comments-v2.schema.json#/$defs/target" }, { "type": "null" }] },
+        "selector": { "oneOf": [{ "$ref": "comments-v2.schema.json#/$defs/selector" }, { "type": "null" }] },
+        "head": { "type": "string" },
+        "branch": { "type": ["string", "null"] },
+        "submitted_at": { "type": "string" },
+        "archived_at": { "type": "string", "minLength": 1, "description": "When clean archived it." }
+      },
+      "required": ["id", "status", "review_id", "created_at", "author", "body", "replies", "target", "selector", "head", "archived_at"],
+      "additionalProperties": false,
+      "if": { "type": "object", "properties": { "target": { "type": "null" } } },
+      "then": { "type": "object", "properties": { "selector": { "type": "null" } } },
+      "else": { "type": "object", "properties": { "selector": { "$ref": "comments-v2.schema.json#/$defs/selector" } } }
+    },
+    "chat": {
+      "type": "object",
+      "description": "A chat message as state.json has it. Answered messages are archived (each up to the agent's last answer); with --all, unanswered ones too.",
+      "properties": {
+        "kind": { "const": "chat" },
+        "id": { "type": "string", "minLength": 1 },
+        "author": { "type": "string", "description": "\"reviewer\", or the agent's name (\"agent\" unless it gave another)." },
+        "body": { "type": "string" },
+        "at": { "type": "string", "description": "When it was sent." },
+        "branch": { "type": ["string", "null"], "description": "A reviewer message's stack branch; absent or null for none." },
+        "ref": {
+          "description": "The part of a file a reviewer message is about, anchored like a comment; null for none.",
+          "oneOf": [{ "$ref": "#/$defs/ref" }, { "type": "null" }]
+        },
+        "suggestions": { "type": "array", "items": { "type": "string" }, "description": "An agent message's follow-ups." },
+        "archived_at": { "type": "string", "minLength": 1, "description": "When clean archived it." }
+      },
+      "required": ["kind", "id", "author", "body", "at", "archived_at"],
+      "additionalProperties": false
+    },
+    "ref": {
+      "type": "object",
+      "properties": {
+        "target": { "oneOf": [{ "$ref": "comments-v2.schema.json#/$defs/target" }, { "type": "null" }] },
+        "selector": { "oneOf": [{ "$ref": "comments-v2.schema.json#/$defs/selector" }, { "type": "null" }] },
+        "branch": { "type": ["string", "null"] }
+      },
+      "required": ["target", "selector"],
+      "additionalProperties": false
+    }
+  }
+}

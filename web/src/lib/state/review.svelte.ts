@@ -20,6 +20,24 @@ export function reconcile<T extends { id: string }>(old: T[], next: T[]): T[] {
   return same ? old : out;
 }
 
+/** The id of the agent's last message in the chat, or null when it has none. */
+export function lastAnswer(chat: ChatMessage[]): string | null {
+  for (let i = chat.length - 1; i >= 0; i--) if (chat[i].author !== 'reviewer') return chat[i].id;
+  return null;
+}
+
+/**
+ * How many of the agent's messages came after the last one the reviewer saw. seen is that one's
+ * id (null: none yet), or, as a page that counted them kept it, how many they had seen. An id no
+ * longer in the chat went to the archive with all before it (`local-review clean`), so every
+ * answer still there is newer. A count can't tell that, which is why the page now keeps the id.
+ */
+export function unreadAnswers(chat: ChatMessage[], seen: string | number | null): number {
+  const answers = chat.filter((m) => m.author !== 'reviewer');
+  if (typeof seen === 'number') return Math.max(0, answers.length - seen);
+  return answers.length - 1 - (seen === null ? -1 : answers.findIndex((m) => m.id === seen));
+}
+
 /** What the agent can change in a thread; a chat-only change doesn't count. */
 const threadsKey = (cs: Comment[]) => JSON.stringify(cs.map((c) => [c.id, c.status, c.replies.length]));
 

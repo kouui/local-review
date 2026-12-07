@@ -78,13 +78,13 @@ Claude Code では次のフックを `.claude/settings.json` に追加するこ�
 | `local-review chat -m "..." --suggest "Add a test"` | チャットに回答（`-m -` で標準入力から）。`-m` がなければチャットを表示。`--working`: 作業中であることを示す |
 | `local-review status --hook` | コメントの件数。`--hook` を付けると、待っているものがあるときだけリマインダーを出力 |
 | `local-review worktrees` | サーバーが提供中のワークツリー。`local-review detach` でこのワークツリーの提供を停止 |
-| `local-review clean --dry-run` | 解決済みスレッドのアーカイブ、古いスナップショットの削除、提供の停止。`--all --force` ですべて破棄 |
+| `local-review clean --dry-run` | 解決済みスレッドと回答済みチャット（未回答のメッセージは残す）のアーカイブ、古いスナップショットの削除、提供の停止。`--all --force` ですべて破棄 |
 
 ## コードはローカルから出ません
 
 サーバーは 127.0.0.1 だけで待ち受け、外部への通信は一切行いません。コミットも push もしません:
 
-- `<git-dir>/local-review/state.json`: ワークツリーのコメント、レビュー、チャット（同じ場所に `archive.json` と `trash/`）。
+- `<git-dir>/local-review/state.json`: ワークツリーのコメント、レビュー、チャット（同じ場所に [`archive.json`](docs/schema/archive-v2.schema.json) と `trash/`）。
 - `refs/local-review/<review-id>`: レビューを送信した時点の作業ツリーのスナップショット。「前回のレビュー以降」の表示に使います（index や stash には触れません）。
 - `~/.local-review/worktrees.json`（または `$LOCAL_REVIEW_HOME`）: サーバーの再起動後に再び提供するワークツリーの一覧。
 

@@ -78,13 +78,13 @@ local-review serve --base main    # 不加 --base 时以 origin/HEAD 为基准
 | `local-review chat -m "..." --suggest "Add a test"` | 回答聊天（`-m -` 从 stdin 读）；不带 `-m` 时打印聊天记录；`--working`：表示正在处理 |
 | `local-review status --hook` | 各类评论的数量；加 `--hook` 时只在有待处理内容时输出提醒 |
 | `local-review worktrees` | 服务器正在提供的 worktree；`local-review detach` 停止提供当前这个 |
-| `local-review clean --dry-run` | 归档已解决的讨论、删掉旧快照、停止提供；`--all --force` 丢弃全部 |
+| `local-review clean --dry-run` | 归档已解决的讨论和已回答的聊天（未回答的消息保留）、删掉旧快照、停止提供；`--all --force` 丢弃全部 |
 
 ## 代码只留在本地
 
 服务器只监听 127.0.0.1，不发出任何外部请求。不会提交任何东西，也不会 push：
 
-- `<git-dir>/local-review/state.json`：一个 worktree 的评论、review 和聊天（旁边还有 `archive.json` 和 `trash/`）；
+- `<git-dir>/local-review/state.json`：一个 worktree 的评论、review 和聊天（旁边还有 [`archive.json`](docs/schema/archive-v2.schema.json) 和 `trash/`）；
 - `refs/local-review/<review-id>`：每次提交 review 时工作区的快照，用于“自上次 review 以来”（不会动你的 index 和 stash）；
 - `~/.local-review/worktrees.json`（或 `$LOCAL_REVIEW_HOME`）：服务器重启后要重新提供的 worktree 列表。
 

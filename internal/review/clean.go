@@ -109,13 +109,19 @@ type CleanOptions struct {
 	All, Force, DryRun bool
 }
 
-// Clean archives resolved threads (all threads with All) to archive.json, drops every snapshot
-// but the latest (all of them with All) and empties the trash of deleted files. It returns what
-// to print.
+// Clean archives resolved threads (all threads with All) to archive.json, and the answered chat
+// (all of it with All), drops every snapshot but the latest (all of them with All) and empties
+// the trash of deleted files. It returns what to print.
+//
+// The answered chat is every message up to and including the agent's last one. The reviewer's
+// messages after it are unanswered (see Unanswered): they stay, so what waits for the agent, and
+// with it Waiting, watch and status --hook, is the same after a clean as before it. chat_working
+// stays while they do, and goes with the chat it was about.
 func (r *Repo) Clean(o CleanOptions) (string, error) {
 	archivePath := r.Store.ArchivePath()
 	var dropped []*Comment
 	var dropReviews []ReviewRecord
+	var chatDropped, chatKept []*ChatMessage
 	body := func(st *State) error {
 		dropIDs := map[string]bool{}
 		if o.All {
@@ -125,13 +131,23 @@ func (r *Repo) Clean(o CleanOptions) (string, error) {
 					pending++
 				}
 			}
-			if pending > 0 && !o.Force {
-				return fmt.Errorf("%d draft/open comment(s) would be discarded; pass --force to do it anyway", pending)
+			// An unanswered message is waiting for the agent just as an open comment is.
+			unanswered := len(Unanswered(st.Chat))
+			if (pending > 0 || unanswered > 0) && !o.Force {
+				var what []string
+				if pending > 0 {
+					what = append(what, fmt.Sprintf("%d draft/open comment(s)", pending))
+				}
+				if unanswered > 0 {
+					what = append(what, fmt.Sprintf("%d unanswered chat message(s)", unanswered))
+				}
+				return fmt.Errorf("%s would be discarded; pass --force to do it anyway", strings.Join(what, " and "))
 			}
 			for _, c := range st.Comments {
 				dropIDs[c.ID] = true
 			}
 			dropReviews = append([]ReviewRecord{}, st.Reviews...)
+			chatDropped, chatKept = st.Chat, []*ChatMessage{}
 		} else {
 			for _, c := range st.Comments {
 				if c.Status == "resolved" {
@@ -142,6 +158,8 @@ func (r *Repo) Clean(o CleanOptions) (string, error) {
 			if len(st.Reviews) > 0 {
 				dropReviews = append([]ReviewRecord{}, st.Reviews[:len(st.Reviews)-1]...)
 			}
+			answered := len(st.Chat) - len(Unanswered(st.Chat))
+			chatDropped, chatKept = st.Chat[:answered], st.Chat[answered:]
 		}
 		for _, c := range st.Comments {
 			if dropIDs[c.ID] {
@@ -151,8 +169,8 @@ func (r *Repo) Clean(o CleanOptions) (string, error) {
 		if o.DryRun {
 			return nil
 		}
-		if len(dropped) > 0 {
-			if err := appendArchive(archivePath, dropped); err != nil {
+		if len(dropped) > 0 || len(chatDropped) > 0 {
+			if err := appendArchive(archivePath, dropped, chatDropped); err != nil {
 				return err
 			}
 		}
@@ -174,6 +192,10 @@ func (r *Repo) Clean(o CleanOptions) (string, error) {
 			}
 		}
 		st.Comments, st.Reviews = comments, reviews
+		st.Chat = append([]*ChatMessage{}, chatKept...)
+		if len(st.Chat) == 0 {
+			st.ChatWorking = nil
+		}
 		return nil
 	}
 	var err error
@@ -199,6 +221,14 @@ func (r *Repo) Clean(o CleanOptions) (string, error) {
 	}
 	out := fmt.Sprintf("%s %d thread(s) (archived to %s), %d old snapshot(s), %d orphaned snapshot(s).",
 		verb, len(dropped), archivePath, len(dropReviews), len(orphans))
+	if len(chatDropped)+len(chatKept) > 0 {
+		// Like the trash's, a line of its own, only when there is a chat.
+		format := "\nArchived %d chat message(s), kept %d unanswered."
+		if o.DryRun {
+			format = "\nWould archive %d chat message(s), keep %d unanswered."
+		}
+		out += fmt.Sprintf(format, len(chatDropped), len(chatKept))
+	}
 	if trashed > 0 {
 		// A line of its own, only when there was something in the trash: the first line reads as it always has.
 		verb = "Emptied"
@@ -210,10 +240,21 @@ func (r *Repo) Clean(o CleanOptions) (string, error) {
 	return out, nil
 }
 
-// appendArchive adds comments to archive.json. An archive that exists but can't be read is an
-// error, never overwritten. Entries archived by a version 1 state are migrated to version 2 (see
-// migrate.go) as the archive is rewritten, after a copy of it is kept in archive.v1.bak.json.
-func appendArchive(path string, comments []*Comment) error {
+// archivedChat is a chat message as archive.json keeps it: as state.json has it (its ref
+// without where it is now), marked "kind": "chat" (a comment's entry has no kind), with when
+// it was archived. Its id, author and at keep the archived conversation in order.
+type archivedChat struct {
+	Kind string `json:"kind"`
+	*ChatMessage
+	ArchivedAt string `json:"archived_at"`
+}
+
+// appendArchive adds comments and chat messages to archive.json, in that order (archive.json is
+// a list of entries; see docs/schema/archive-v2.schema.json). An archive that exists but can't
+// be read is an error, never overwritten. Entries archived by a version 1 state are migrated to
+// version 2 (see migrate.go) as the archive is rewritten, after a copy of it is kept in
+// archive.v1.bak.json.
+func appendArchive(path string, comments []*Comment, chat []*ChatMessage) error {
 	archive := []json.RawMessage{}
 	data, err := os.ReadFile(path)
 	switch {
@@ -247,6 +288,19 @@ func appendArchive(path string, comments []*Comment) error {
 		cc.Annotation = nil
 		cc.ArchivedAt = at
 		raw, err := textutil.JSON(&cc)
+		if err != nil {
+			return err
+		}
+		archive = append(archive, raw)
+	}
+	for _, m := range chat {
+		mm := *m
+		if ref := mm.Ref.Value; ref != nil {
+			rr := *ref
+			rr.Annotation = nil
+			mm.Ref.Value = &rr
+		}
+		raw, err := textutil.JSON(archivedChat{Kind: "chat", ChatMessage: &mm, ArchivedAt: at})
 		if err != nil {
 			return err
 		}
