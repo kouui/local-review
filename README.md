@@ -6,7 +6,7 @@ Review your agent's changes in the browser like a GitHub pull request: you leave
 
 [![CI](https://github.com/kouui/local-review/actions/workflows/ci.yml/badge.svg)](https://github.com/kouui/local-review/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/kouui/local-review)](https://github.com/kouui/local-review/releases) [![Go](https://img.shields.io/github/go-mod/go-version/kouui/local-review)](go.mod) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-![A diff with review threads the agent has answered, and the chat panel with an answer and suggested follow-ups (the UI in Chinese; it follows your browser's language, and English and Japanese are one click away)](docs/ui.png)
+![A diff with review threads the agent has answered, and the chat panel with an answer and suggested follow-ups (the UI in Chinese; it follows your browser's language, and the language menu in the header switches to English or Japanese)](docs/ui.png)
 
 ## Why
 

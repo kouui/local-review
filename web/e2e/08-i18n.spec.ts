@@ -6,7 +6,7 @@ import { expect, test, type Browser, type BrowserContextOptions, type Page } fro
 import { en } from '../src/lib/i18n/en';
 import { ja } from '../src/lib/i18n/ja';
 import { zh, type Dict } from '../src/lib/i18n/zh';
-import { CALC, env, file, open, setMode } from './helpers';
+import { CALC, env, file, open, pickLang, setMode } from './helpers';
 
 const CJK = /[　-鿿＀-￯]/;
 const KANA = /[぀-ヿ]/;
@@ -72,12 +72,15 @@ async function showEverything(page: Page) {
 /** The Refresh button in each language, to tell which one the page shows. */
 const REFRESH = { zh: '刷新', en: 'Refresh', ja: '更新' } as const;
 const HTML_LANG = { zh: 'zh-CN', en: 'en', ja: 'ja' } as const;
+/** Each language's name, as the switcher shows it. */
+const NAME = { zh: '中文', en: 'English', ja: '日本語' } as const;
 type Lang = keyof typeof REFRESH;
 
 async function expectLang(page: Page, lang: Lang) {
   await expect(page.locator('html')).toHaveAttribute('lang', HTML_LANG[lang]);
   await expect(page.getByRole('button', { name: REFRESH[lang], exact: true })).toBeVisible();
-  await expect(page.getByTestId(`lang-${lang}`)).toHaveClass(/\bon\b/);
+  await expect(page.getByTestId('lang')).toHaveText(NAME[lang]);
+  await expect(page.getByTestId(`lang-${lang}`)).toHaveAttribute('aria-checked', 'true');
 }
 
 test('Chinese for a Chinese browser, English on request, nothing of the other left', async ({ page }) => {
@@ -91,7 +94,7 @@ test('Chinese for a Chinese browser, English on request, nothing of the other le
   // The check sees the UI: plenty of Chinese now, plenty of English-only words after the switch.
   expect(zhText.filter((s) => /[一-鿿]/.test(s)).length).toBeGreaterThan(40);
 
-  await page.getByTestId('lang-en').click();
+  await pickLang(page, 'en');
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await expect(page.getByRole('button', { name: 'Refresh' })).toBeVisible();
   await page.locator('details.opts > summary').click(); // the click outside closed it
@@ -108,7 +111,7 @@ test('Chinese for a Chinese browser, English on request, nothing of the other le
   // Remembered across reloads; back to Chinese.
   await page.reload();
   await expect(page.getByRole('button', { name: 'Refresh' })).toBeVisible();
-  await page.getByTestId('lang-zh').click();
+  await pickLang(page, 'zh');
   await expect(page.getByRole('button', { name: '刷新' })).toBeVisible();
   expect((await uiText(page)).filter((s) => english.some((re) => re.test(s)))).toEqual([]);
 });
@@ -116,9 +119,8 @@ test('Chinese for a Chinese browser, English on request, nothing of the other le
 test('Japanese on request, nothing English or Chinese left, remembered; back to Chinese and English', async ({ page }) => {
   await open(page);
   await expectLang(page, 'zh');
-  await expect(page.getByTestId('lang-ja')).toHaveText('日本語');
 
-  await page.getByTestId('lang-ja').click();
+  await pickLang(page, 'ja');
   await expectLang(page, 'ja');
   await showEverything(page);
   const english = englishOnly(ja);
@@ -145,14 +147,66 @@ test('Japanese on request, nothing English or Chinese left, remembered; back to 
   await check();
 
   // Back to Chinese, then English.
-  await page.getByTestId('lang-zh').click();
+  await pickLang(page, 'zh');
   await expectLang(page, 'zh');
   expect((await uiText(page)).filter((s) => KANA.test(s))).toEqual([]);
-  await page.getByTestId('lang-en').click();
+  await pickLang(page, 'en');
   await expectLang(page, 'en');
   expect((await uiText(page)).filter((s) => CJK.test(s))).toEqual([]);
   await page.reload();
   await expectLang(page, 'en');
+});
+
+test('the switcher: one button with the language, a menu of all three, by mouse or keyboard', async ({ page }) => {
+  await open(page);
+  const button = page.getByTestId('lang');
+  const menu = page.getByRole('menu', { name: '界面语言' });
+  const item = (lang: Lang) => page.getByTestId(`lang-${lang}`);
+  await expect(button).toHaveText('中文');
+  await expect(menu).toBeHidden();
+
+  // The mouse: open, see all three (the current one checked), click elsewhere to close.
+  await button.click();
+  await expect(menu.getByRole('menuitemradio')).toHaveText(['中文', 'English', '日本語']);
+  await expect(item('zh')).toHaveAttribute('aria-checked', 'true');
+  await expect(item('en')).toHaveAttribute('aria-checked', 'false');
+  await page.locator('main').click({ position: { x: 5, y: 5 } });
+  await expect(menu).toBeHidden();
+
+  // The keyboard: the arrow keys open the menu on the current language and move through it,
+  // Enter picks, and the focus goes back to the button.
+  await button.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(item('zh')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(item('en')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expectLang(page, 'en');
+  await expect(menu).toBeHidden();
+  await expect(button).toBeFocused();
+
+  // Enter opens it too; End and Home jump; Escape closes it, changing nothing.
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menu', { name: 'Interface language' })).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await expect(item('en')).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(item('ja')).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(item('zh')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toBeHidden();
+  await expect(button).toBeFocused();
+  await expectLang(page, 'en');
+
+  // Up from the button starts on the current language too; Space picks.
+  await page.keyboard.press('ArrowUp');
+  await expect(item('en')).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(item('zh')).toBeFocused();
+  await page.keyboard.press('Space');
+  await expectLang(page, 'zh');
+  await expect(button).toBeFocused();
 });
 
 /** A new browser with these languages, and the localStorage of an earlier one if given. */
@@ -176,7 +230,7 @@ test('a pick wins over the browser language, also when the browser language chan
   // Picked English in a Japanese browser, then the browser is Chinese (or Japanese again).
   const first = await browserIn(browser, 'ja-JP');
   await expectLang(first, 'ja');
-  await first.getByTestId('lang-en').click();
+  await pickLang(first, 'en');
   await expectLang(first, 'en');
   const picked = await first.context().storageState();
   await first.context().close();
@@ -188,7 +242,7 @@ test('a pick wins over the browser language, also when the browser language chan
 
   // Picked Japanese in an English browser.
   const second = await browserIn(browser, 'en-US');
-  await second.getByTestId('lang-ja').click();
+  await pickLang(second, 'ja');
   const pickedJa = await second.context().storageState();
   await second.context().close();
   const page = await browserIn(browser, 'zh-CN', pickedJa);

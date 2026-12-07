@@ -7,7 +7,7 @@
   import SnapshotControls from './SnapshotControls.svelte';
   import Totals from './Totals.svelte';
   import OptionsMenu from './OptionsMenu.svelte';
-  import LangToggle from './LangToggle.svelte';
+  import LangMenu from './LangMenu.svelte';
 
   let { refresh, onsubmit }: { refresh: () => void; onsubmit: () => void } = $props();
   const { meta, review, diff, ui } = useApp();
@@ -46,7 +46,7 @@
   {#if ui.display === 'diff'}
     <OptionsMenu />
   {/if}
-  <LangToggle />
+  <LangMenu />
   <button onclick={refresh} title={t('header.refreshTitle')}>{t('header.refresh')}</button>
   <button class="chat-toggle" onclick={() => ui.setChatOpen(!ui.chatOpen)} title={t('header.chatTitle')}>
     {t('header.chat')}{#if !ui.chatOpen && unread}<span class="badge-cnt">{unread}</span>{/if}
