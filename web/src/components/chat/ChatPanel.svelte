@@ -26,7 +26,10 @@
   const last = $derived(review.chat[review.chat.length - 1]);
   const on = $derived(review.watching || !!review.chatWorking);
 
-  $effect(() => ui.markChatSeen(answer));
+  // Only what is shown is seen: an answer that comes while the archive is up stays unread.
+  $effect(() => {
+    if (!archived) ui.markChatSeen(answer);
+  });
   // Follow new messages when the log was scrolled to (near) the bottom.
   $effect.pre(() => {
     void review.chat;

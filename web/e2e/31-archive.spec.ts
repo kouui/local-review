@@ -138,6 +138,22 @@ test('the archived view shows each clean read-only, and list --archived prints i
     await toggle.click();
     await expect(chat.getByTestId('chat-msg')).toHaveText([/Still waiting/]);
     writeFileSync(archivePath, stored);
+
+    // An answer that comes while the archive is shown isn't seen: closed from there, the chat
+    // button counts it, and it is seen once the chat is shown.
+    const button = page.locator('header .chat-toggle');
+    const badge = button.locator('.badge-cnt');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    const polled = page.waitForResponse(async (r) => r.url().includes(`${prefix}/api/comments`) && (await r.text()).includes('Answered while archived'));
+    cli(['chat', '-m', 'Answered while archived'], wt);
+    await polled;
+    await button.click();
+    await expect(chat).toBeHidden();
+    await expect(badge).toHaveText('1');
+    await button.click();
+    await expect(chat.getByTestId('chat-msg')).toHaveText([/Still waiting/, /Answered while archived/]);
+    await expect(badge).toHaveCount(0);
   } finally {
     cli(['detach', '--port', port], wt);
     git('worktree', 'remove', '--force', wt);
