@@ -155,6 +155,22 @@ unset "pids[$(( ${#pids[@]} - 1 ))]"
 wait "$once" || fail "watch --once failed"
 expect "$(cat "$work/once.log")" "reviewer sent 1 chat message(s)" "watch --once"
 cat "$work/once.log"
+# As the README tells the agent: start it again first, then answer. The agent's own answer
+# doesn't wake it (it would loop), and what the reviewer sends meanwhile does.
+(PATH="$work/path" exec "$work/bin/local-review" watch --once) > "$work/again.log" 2>&1 &
+pids+=($!)
+once=$!
+sleep 0.5
+local-review chat -m "You're welcome." >/dev/null
+sleep 1.5
+kill -0 "$once" 2>/dev/null || { cat "$work/again.log" >&2; fail "watch --once woke on the agent's own answer"; }
+post /api/chat '{"body":"One more thing: add a test."}' >/dev/null
+for _ in $(seq 100); do kill -0 "$once" 2>/dev/null || break; sleep 0.1; done
+kill -0 "$once" 2>/dev/null && fail "watch --once, started again, did not exit after an event"
+unset "pids[$(( ${#pids[@]} - 1 ))]"
+wait "$once" || fail "watch --once, started again, failed"
+expect "$(cat "$work/again.log")" "reviewer sent 1 chat message(s)" "watch --once, started again"
+cat "$work/again.log"
 
 step "local-review clean"
 post "/api/comments/$line/status" '{"status":"resolved"}' >/dev/null
