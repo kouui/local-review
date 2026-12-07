@@ -3,11 +3,13 @@
 // own tag, so the page's elements are where the source has them, and does nothing until the
 // review UI that frames the page sends it a state (see protocol.ts):
 //
-//   - marks: the comments on the page, drawn as boxes over their element or text, with a badge;
+//   - marks: the comments on the page, drawn as boxes over their element or text, with a badge
+//     (an element found by the server's rule, see locate.ts; one the page lacks gets no mark);
 //   - element mode: the element under the mouse is outlined, and a click picks it;
 //   - text mode: selecting text shows a button that picks it.
 //
 // Everything it draws lives in a shadow root on <html>, outside <body> and the page's styles.
+import { FINGERPRINT_LEN, SPACES, locateElement } from './locate';
 import type { FromPage, Mark, PageText, Pick, PickMode, ToPage } from './protocol';
 
 type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
@@ -187,11 +189,9 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
   // An element's text, as the server's fingerprint has it (anchor.fingerprint): its text nodes put
   // together, leaving out what the page doesn't show, then each run of whitespace as one space and
   // none at either end, cut to its first 80 code points with nothing added. Without text, its
-  // first descriptive attribute, read the same way. Whitespace is Go's unicode.IsSpace, which is
-  // not quite \s (that has U+FEFF and lacks U+0085). The server finds the picked element in the
-  // source by this text, so the two must agree.
-  const SPACES = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/;
-  const FINGERPRINT_LEN = 80;
+  // first descriptive attribute, read the same way. Whitespace is Go's unicode.IsSpace (SPACES).
+  // The server finds the picked element in the source by this text, and the marks are drawn on
+  // the elements found by it, so the two must agree.
   const DESCRIBED_BY = ['alt', 'title', 'aria-label', 'src', 'href', 'placeholder', 'value', 'name'];
   const words = (s: string) => s.split(SPACES).filter(Boolean).join(' ');
   const cut = (s: string) => Array.from(s).slice(0, FINGERPRINT_LEN).join('');
@@ -268,9 +268,27 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
     return d;
   }
 
+  /**
+   * The elements of the element marks, found by the server's rule (locate.ts): by tag and text,
+   * the path telling apart elements alike, so that a mark is on its element also when the page's
+   * scripts put elements before it. null for one the page doesn't have. Kept until the page or
+   * the marks change: a scroll draws again without looking again.
+   */
+  const located = new Map<Mark, Element | null>();
+  function elementOf(m: Mark): Element | null {
+    if (!m.element) return null;
+    let el = located.get(m);
+    if (el === undefined || (el && !el.isConnected)) {
+      const all = () => [...document.querySelectorAll('*')].filter((e) => e !== layerHost);
+      el = locateElement(m.element, query(m.element.css), all, { tag: (e) => e.localName, text: fingerprint, path: cssPath });
+      located.set(m, el);
+    }
+    return el;
+  }
+
   function rectsOf(m: Mark): DOMRect[] {
-    if (m.css) {
-      const el = query(m.css);
+    if (m.element) {
+      const el = elementOf(m);
       return el ? [el.getBoundingClientRect()] : [];
     }
     const r = m.text ? findText(m.text) : null;
@@ -290,7 +308,7 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
         missing.push(m.id);
         continue;
       }
-      const cls = `mark${m.css ? '' : ' text'}${m.draft ? ' draft' : ''}${flashing?.id === m.id ? ' flash' : ''}`;
+      const cls = `mark${m.element ? '' : ' text'}${m.draft ? ' draft' : ''}${flashing?.id === m.id ? ' flash' : ''}`;
       for (const r of rects) {
         const d = box(cls, r, { 'data-mark': m.id });
         // A flash goes on from where it was: the boxes are new, the animation isn't.
@@ -343,13 +361,21 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
     return missing;
   }
 
+  /** The marks not on the page, as the UI was last told. */
+  let told = '[]';
+
   let queued = false;
   function redraw() {
     if (queued || !ui) return;
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
-      draw();
+      const missing = draw();
+      // The page changed which of them it has (a script added or removed their elements).
+      if (JSON.stringify(missing) !== told) {
+        told = JSON.stringify(missing);
+        post({ type: 'missing', missing });
+      }
     });
   }
 
@@ -358,7 +384,7 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
   function flash(id: string) {
     const m = marks.find((x) => x.id === id);
     if (!m) return;
-    const r = m.css ? query(m.css) : m.text ? findText(m.text) : null;
+    const r = m.element ? elementOf(m) : m.text ? findText(m.text) : null;
     if (!r) return;
     const rect = r.getBoundingClientRect();
     scrollTo({ top: rect.top + scrollY - innerHeight / 3, left: 0, behavior: 'instant' });
@@ -380,7 +406,7 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
     if (!m || m.lr !== 1) return;
     ui = e.origin;
     switch (m.type) {
-      case 'state':
+      case 'state': {
         if (m.mode !== mode) {
           hovered = null;
           if (m.mode !== 'text' && chosen && !chosen.picked) chosen = null;
@@ -388,8 +414,12 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
         mode = m.mode;
         marks = m.marks;
         label = m.label;
-        post({ type: 'page', path: location.pathname, missing: draw() });
+        located.clear();
+        const missing = draw();
+        told = JSON.stringify(missing);
+        post({ type: 'page', path: location.pathname, missing });
         break;
+      }
       case 'focus':
         flash(m.id);
         break;
@@ -486,6 +516,10 @@ type Body<T> = T extends unknown ? Omit<T, 'lr'> : never;
   addEventListener('load', redraw);
   addEventListener('DOMContentLoaded', () => {
     new ResizeObserver(redraw).observe(document.body);
-    new MutationObserver(redraw).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+    // The page changed: its elements are looked for again, as the marks are drawn again.
+    new MutationObserver(() => {
+      located.clear();
+      redraw();
+    }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
   });
 })();

@@ -54,20 +54,20 @@ func TestCommentsOnARenderedPage(t *testing.T) {
 		return out
 	}
 	a := shown()
-	eq(t, a[elem.ID].Element, "body > p:nth-of-type(2)")
+	eq(t, a[elem.ID].Element, &anchor.Element{CSS: "body > p:nth-of-type(2)", Tag: "p", Text: "Enter the bill below."})
 	eq(t, a[quote.ID].Text, &anchor.Quote{Exact: "& splits", Prefix: "Tip calculator\n  Works out tips ", Suffix: " bills.\n  Enter the bill below.\n", Position: 38})
 
 	// The agent adds a paragraph before it: the comment follows its element.
 	f.Write("site/index.html", strings.Replace(page, "  <p>Enter", "  <p>New.</p>\n  <p>Enter", 1))
 	contains(t, f.list(ListOptions{}), elem.ID+` · open · site/index.html body > p:nth-of-type(3) "Enter the bill below."`+"\n\n```\n")
-	eq(t, shown()[elem.ID].Element, "body > p:nth-of-type(3)")
+	eq(t, shown()[elem.ID].Element, &anchor.Element{CSS: "body > p:nth-of-type(3)", Tag: "p", Text: "Enter the bill below."})
 	eq(t, *shown()[elem.ID].CurrentLine, 8)
 
 	// Its text grows: found by the quote of its text, which the page shows as text.
 	f.Write("site/index.html", strings.Replace(page, "Enter the bill below.", "Enter the bill below. Then the tip.", 1))
 	contains(t, f.list(ListOptions{}), elem.ID+` · open · site/index.html body > p:nth-of-type(2) "Enter the bill below." (the element has changed; found by its text)`)
 	a = shown()
-	eq(t, a[elem.ID].Element, "")
+	eq(t, a[elem.ID].Element, (*anchor.Element)(nil))
 	eq(t, a[elem.ID].Text.Exact, "Enter the bill below.")
 
 	// A reference to it made into a comment (from the chat, say) brings its stored element: the
@@ -91,7 +91,7 @@ func TestCommentsOnARenderedPage(t *testing.T) {
 	contains(t, f.list(ListOptions{}), elem.ID+` · open · site/index.html body > p:nth-of-type(2) "Enter the bill below." (OUTDATED: that element has since changed or been removed)`+
 		"\n\n```\n> Enter the bill below.\n```")
 	a = shown()
-	if !a[elem.ID].Outdated || a[elem.ID].Element != "" || a[elem.ID].Text != nil {
+	if !a[elem.ID].Outdated || a[elem.ID].Element != nil || a[elem.ID].Text != nil {
 		t.Fatalf("gone: %+v", a[elem.ID])
 	}
 

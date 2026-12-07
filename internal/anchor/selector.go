@@ -93,8 +93,9 @@ type Found struct {
 	Start, End int
 	// From and To are the source bytes [From, To) of a quote or an element (0, 0 for others).
 	From, To int
-	// CSS is the path to an element found as an element, as it is now.
-	CSS string
+	// CSS is the path to an element found as an element, as it is now; Tag and Text are its tag
+	// and its text's fingerprint now.
+	CSS, Tag, Text string
 	// ByText is set for an element that wasn't found itself, only the quote of its text.
 	ByText bool
 }
