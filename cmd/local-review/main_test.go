@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -150,9 +151,27 @@ func TestAgentCommands(t *testing.T) {
 	if !strings.Contains(r.stdout, `"body": "answer from stdin"`) || !strings.Contains(r.stdout, "\"suggestions\": [\n      \"Do X\",\n      \"Leave it\"\n    ]") {
 		t.Fatalf("chat --json: %s", r.stdout)
 	}
-	if r := run("", "list", "--a"); r.code != 0 { // list has only --all, so the prefix is unambiguous
+	if r := run("", "list", "--al"); r.code != 0 { // --all is the only list option starting so
+		t.Fatalf("list --al: %+v", r)
+	}
+	if r := run("", "list", "--a"); r.code != 2 || !strings.Contains(r.stderr, "ambiguous option: --a could match --all, --archived") {
 		t.Fatalf("list --a: %+v", r)
 	}
+	archive := "Nothing archived yet: `local-review clean` archives resolved threads and answered chat to "
+	if r := run("", "list", "--archived"); r.code != 0 || !strings.HasPrefix(r.stdout, archive) || !strings.HasSuffix(r.stdout, "archive.json.\n") {
+		t.Fatalf("list --archived: %+v", r)
+	}
+	if r := run("", "list", "--archived", "--json"); r.code != 0 || r.stdout != "[]\n" {
+		t.Fatalf("list --archived --json: %+v", r)
+	}
+	if r := run("", "list", "--archived", "--branch", "s1"); r.code != 1 || !strings.Contains(r.stderr, "--branch does not apply to --archived") {
+		t.Fatalf("list --archived --branch: %+v", r)
+	}
+	os.WriteFile(repo.Dir+"/.git/local-review/archive.json", []byte("{not json"), 0o666)
+	if r := run("", "list", "--archived"); r.code != 1 || !strings.HasPrefix(r.stderr, "local-review: cannot read ") || r.stdout != "" {
+		t.Fatalf("list --archived with a malformed archive: %+v", r)
+	}
+	os.Remove(repo.Dir + "/.git/local-review/archive.json")
 	if r := run("", "chat", "--a"); r.code != 2 || !strings.Contains(r.stderr, "ambiguous option: --a could match --all, --author") {
 		t.Fatalf("chat --a: %+v", r)
 	}

@@ -132,6 +132,12 @@ func (c *cli) dispatch(a *args) error {
 		}
 		fmt.Fprintf(c.stdout, "local-review: %s %s\n", repo.Root(), what)
 	case "list":
+		if a.flags["archived"] {
+			if _, ok := a.strs["branch"]; ok {
+				return errors.New("--branch does not apply to --archived, which prints the whole archive")
+			}
+			return repo.ListArchived(c.stdout, a.flags["json"])
+		}
 		return repo.List(c.stdout, review.ListOptions{All: a.flags["all"], JSON: a.flags["json"], Branch: a.strs["branch"]})
 	case "reply":
 		msg, err := c.messageArg(a, false)
