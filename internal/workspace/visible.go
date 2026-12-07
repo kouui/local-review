@@ -167,6 +167,43 @@ func (r Rule) Filter(paths []string) ([]string, error) {
 	return kept, nil
 }
 
+// Listed keeps the entries of a listing (paths the rule shows by their names) whose symlinks
+// lead where the rule shows too: a link to .env, or to a file git ignores while ignored files
+// aren't shown, is not listed, as it could not be read. A link that leads nowhere, or out of the
+// root, is listed as it is (reading it fails).
+func (r Rule) Listed(paths []string) ([]string, error) {
+	real := map[string]string{}
+	var reals []string
+	for _, p := range paths {
+		fi, err := os.Lstat(filepath.Join(r.WS.Root(), filepath.FromSlash(p)))
+		if err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+			continue
+		}
+		if q, err := r.WS.RealPath(p); err == nil && q != p {
+			real[p] = q
+			reals = append(reals, q)
+		}
+	}
+	if len(real) == 0 {
+		return paths, nil
+	}
+	shown, err := r.Filter(reals)
+	if err != nil {
+		return nil, err
+	}
+	ok := map[string]bool{}
+	for _, q := range shown {
+		ok[q] = true
+	}
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if q, link := real[p]; !link || ok[q] {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
 // Hidden is which of paths git ignores (git check-ignore: a tracked file never is). A path beyond
 // a symlink to a folder is none of git's (git refuses to say): it is judged by where the link
 // leads, which the operations check as well.

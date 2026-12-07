@@ -58,7 +58,10 @@ func (r *Repo) SnapshotTree(rev string) (*Tree, error) {
 		if err != nil {
 			return nil, err
 		}
-		files = allowed(files)
+		rule := r.rule()
+		if files, err = rule.Listed(allowed(files)); err != nil {
+			return nil, err
+		}
 		dirs, err := r.emptyDirs(files)
 		if err != nil {
 			return nil, err
@@ -70,7 +73,10 @@ func (r *Repo) SnapshotTree(rev string) (*Tree, error) {
 			if err != nil {
 				return nil, err
 			}
-			t.Ignored, t.IgnoredDirs = allowed(ignored), allowed(ignoredDirs)
+			if t.Ignored, err = rule.Listed(allowed(ignored)); err != nil {
+				return nil, err
+			}
+			t.IgnoredDirs = allowed(ignoredDirs)
 			lists = append(lists, t.Ignored, t.IgnoredDirs)
 		}
 		h := sha1.New()
@@ -128,6 +134,9 @@ func (r *Repo) ListDir(p string) (*DirListing, error) {
 		isDir[q] = e.Dir
 	}
 	shown, err := rule.Filter(all)
+	if err == nil {
+		shown, err = rule.Listed(shown)
+	}
 	if err != nil {
 		return nil, err
 	}

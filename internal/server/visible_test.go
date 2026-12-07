@@ -77,19 +77,25 @@ func strs(v any) []string {
 
 func TestTreeListsIgnoredFilesOnlyWhenAsked(t *testing.T) {
 	e := withIgnored(t)
-	// Off: as before, the files git lists (tracked and untracked, not ignored), without the
-	// secret-looking ones, and nothing about ignored files.
 	lsFiles, err := gitIn(e.repo.Root(), "ls-files", "-co", "--exclude-standard")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var want []string
+	// Off: as before, the files git lists (tracked and untracked, not ignored), without the
+	// secret-looking ones and the links to what isn't shown (.env, an ignored file or folder).
+	var want, wantOn []string
 	for _, p := range strings.Split(strings.TrimSpace(lsFiles), "\n") {
-		if p != "certs/server.key" && p != "config/prod.pem" {
+		switch p {
+		case "certs/server.key", "config/prod.pem", "alias.txt":
+		case "log-link", "nm-link":
+			wantOn = append(wantOn, p)
+		default:
 			want = append(want, p)
+			wantOn = append(wantOn, p)
 		}
 	}
 	sort.Strings(want)
+	sort.Strings(wantOn)
 	code, tree := e.get("/api/tree")
 	if code != 200 || !reflect.DeepEqual(strs(tree["files"]), want) {
 		t.Fatalf("off: %d %v; want %v", code, tree["files"], want)
@@ -100,10 +106,10 @@ func TestTreeListsIgnoredFilesOnlyWhenAsked(t *testing.T) {
 	if _, ok := tree["ignored_dirs"]; ok {
 		t.Fatalf("off lists ignored folders: %v", tree)
 	}
-	// On: the same files, plus ignored files one by one and ignored folders once, without what
-	// is in them; never .env.
+	// On: the same files and the links to ignored ones, plus ignored files one by one and
+	// ignored folders once, without what is in them; never .env, nor a link to it.
 	code, on := e.get("/api/tree?ignored=1")
-	if code != 200 || !reflect.DeepEqual(strs(on["files"]), want) {
+	if code != 200 || !reflect.DeepEqual(strs(on["files"]), wantOn) {
 		t.Fatalf("on: %d %v", code, on["files"])
 	}
 	if got := strs(on["ignored"]); !reflect.DeepEqual(got, []string{"debug.log", "src/trace.log"}) {

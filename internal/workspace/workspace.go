@@ -39,6 +39,8 @@ type Workspace interface {
 	// whole (without what is in them).
 	Hidden(paths []string) (map[string]bool, error)
 	HiddenEntries() (files, dirs []string, err error)
+	// RealPath is rel with its symlinks resolved, relative to Root; ErrOutside when it leads out.
+	RealPath(rel string) (string, error)
 
 	// The file operations (see fs.go). Paths are checked by Clean and on disk: they are refused
 	// with ErrInvalidPath, ErrOutside, ErrGitDir or ErrSecret, by check (nil for none) as named
@@ -293,6 +295,8 @@ func sameNoLink(dir *os.Root, name string, opened os.FileInfo) error {
 	}
 	return nil
 }
+
+func (w *gitWorkspace) RealPath(rel string) (string, error) { return w.realPath(rel) }
 
 // realPath is rel with its symlinks resolved, relative to the root and slash-separated.
 func (w *gitWorkspace) realPath(rel string) (string, error) {
