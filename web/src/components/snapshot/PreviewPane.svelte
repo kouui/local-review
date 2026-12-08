@@ -85,6 +85,18 @@
     }
     if (fresh) untrack(reveal);
   });
+  // Asked for again while folded away (the file header's comment button over a draft, say), a
+  // form already open shows the column too. Drawn already, it doesn't take the focus as a new one
+  // does: it is given it once shown.
+  $effect.pre(() => {
+    const o = ui.opened;
+    untrack(() => {
+      const k = o ? forms.indexOf(o.form) : -1;
+      if (k < 0 || shown) return;
+      reveal();
+      void tick().then(() => cards?.querySelectorAll(':scope > [data-form]')[k]?.querySelector('textarea')?.focus());
+    });
+  });
 
   function send(msg: Body<ToPage>) {
     frame?.contentWindow?.postMessage({ lr: 1, ...msg }, origin);

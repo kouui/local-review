@@ -185,6 +185,32 @@ test('folded away, a pick, the file comment button or a badge shows the column w
   expect(await remembered(p)).toEqual(['0']);
 });
 
+test('folded away again over a draft, the file comment button shows the column with the draft kept', async ({ page: p }) => {
+  await show(p, COMMENTED);
+  await toggle(p).click();
+  await folded(p);
+  await show(p, EMPTY, false);
+  await folded(p);
+  const button = p.getByTestId('snap-file').getByRole('button', { name: '评论整个文件' });
+  await button.click();
+  await shown(p);
+  await form(p).locator('textarea').fill('A draft to keep');
+  // The button folds the column away over the form, which keeps what is typed.
+  await toggle(p).click();
+  await folded(p);
+  await expect(p.getByTestId('cards-count')).toHaveText('1');
+
+  // Asked for again, the form already open shows, with its draft and the focus.
+  await button.click();
+  await shown(p);
+  await expect(form(p)).toHaveCount(1);
+  await expect(form(p).locator('textarea')).toHaveValue('A draft to keep');
+  await expect(form(p).locator('textarea')).toBeFocused();
+  expect(await remembered(p)).toEqual(['0']);
+  await form(p).getByRole('button', { name: '取消' }).click();
+  await expect(form(p)).toHaveCount(0);
+});
+
 test('the button counts the threads and forms as they are added and deleted', async ({ page: p }) => {
   const frame = await show(p, EMPTY);
   const count = p.getByTestId('cards-count');

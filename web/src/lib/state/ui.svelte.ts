@@ -67,6 +67,11 @@ export class UiStore {
   banner = $state.raw<Banner>(null);
   /** Open comment forms, by formKey(file path). */
   forms = $state<Record<string, CommentForm[]>>({});
+  /**
+   * The last request to open a form, a new object each time, even when it asks again for one
+   * already open: a view can show that form if it hides it (PreviewPane's folded column).
+   */
+  opened = $state.raw<{ form: CommentForm } | null>(null);
   /** The range being dragged out with the mouse. */
   drag = $state.raw<Range | null>(null);
   /** The last line clicked, so shift-click can extend it into a range. */
@@ -180,11 +185,16 @@ export class UiStore {
     const key = formKey(file);
     const list = (this.forms[key] ??= []);
     const existing = list.find((f) => f.view === view && f.slot === slot && samePlace(f.target, target));
-    if (existing) return existing;
+    if (existing) {
+      this.opened = { form: existing };
+      return existing;
+    }
     const kept = list.filter((f) => f.text.trim());
     kept.push({ slot, view, branch, target, text: '', error: '' });
     this.forms[key] = kept;
-    return kept[kept.length - 1];
+    const form = this.forms[key][kept.length - 1]; // the state's proxy, as the views have it
+    this.opened = { form };
+    return form;
   }
 
   closeForm(file: string, form: CommentForm) {
