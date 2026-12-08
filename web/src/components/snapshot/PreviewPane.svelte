@@ -4,6 +4,8 @@
   // annotation script in it (src/preview/annotate.ts): that script draws the comments on the page
   // and picks an element or some text for a new one. The two talk with postMessage, each checking
   // the other's origin. An older revision's page is a read-only preview.
+  // The cards' column can be folded away, leaving the page the whole width (see `shown`).
+  import { tick, untrack } from 'svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { basePath } from '../../lib/api';
   import { useApp } from '../../lib/state/app.svelte';
@@ -46,6 +48,55 @@
     return [];
   }));
   const pickForm = $derived(forms.find((f) => f.slot === 'preview'));
+
+  /** What the column has: its threads and open forms, as its button counts them. */
+  const count = $derived(items.length + forms.length);
+  /**
+   * The file whose column was folded away by the reviewer's choice and shown again by an action
+   * that needs it (a pick, a new form, a badge clicked on the page): it stays shown for that file
+   * until the button folds it again.
+   */
+  let revealed = $state<string | null>(null);
+  /**
+   * The column is shown or folded away as the reviewer last chose with its button (remembered
+   * per repo); until they do, it is shown while the page has threads or forms.
+   */
+  const shown = $derived(revealed === path || (ui.previewCards ?? count > 0));
+
+  function toggleCards() {
+    ui.setPreviewCards(!shown);
+    revealed = null;
+  }
+  /** Shows the column folded away by the reviewer, for something that is about to be in it. */
+  function reveal() {
+    if (ui.previewCards === false) revealed = path;
+  }
+
+  // A form opened while the column is folded away (the file header's comment button, say), or
+  // one still open from before on a file shown again, shows the column: before the form is drawn,
+  // so that it can take the focus.
+  const seen = new WeakSet<Form>();
+  $effect.pre(() => {
+    let fresh = false;
+    for (const f of forms) {
+      if (seen.has(f)) continue;
+      seen.add(f);
+      fresh = true;
+    }
+    if (fresh) untrack(reveal);
+  });
+  // Asked for again while folded away (the file header's comment button over a draft, say), a
+  // form already open shows the column too. Drawn already, it doesn't take the focus as a new one
+  // does: it is given it once shown.
+  $effect.pre(() => {
+    const o = ui.opened;
+    untrack(() => {
+      const k = o ? forms.indexOf(o.form) : -1;
+      if (k < 0 || shown) return;
+      reveal();
+      void tick().then(() => cards?.querySelectorAll(':scope > [data-form]')[k]?.querySelector('textarea')?.focus());
+    });
+  });
 
   function send(msg: Body<ToPage>) {
     frame?.contentWindow?.postMessage({ lr: 1, ...msg }, origin);
@@ -112,12 +163,17 @@
     const place: Place = p.kind === 'element'
       ? { path, rev, side: null, kind: 'element', css: p.css, tag: p.tag, text: p.text }
       : { path, rev, side: null, kind: 'text', quote: { exact: p.exact, prefix: p.prefix, suffix: p.suffix, position: p.position } };
+    reveal();
     // One pick at a time: picking again moves the open form (and what is typed in it).
     if (pickForm) pickForm.target = place;
     else ui.openForm(path, 'preview', place, snap.viewKey, null);
   }
 
-  function openCard(id: string) {
+  async function openCard(id: string) {
+    if (!shown) {
+      reveal();
+      await tick();
+    }
     const card = cards?.querySelector<HTMLElement>(`[data-card="${CSS.escape(id)}"]`);
     card?.scrollIntoView({ block: 'nearest' });
     flashed = id;
@@ -161,6 +217,11 @@
     <input type="checkbox" checked={snap.pageJS} onchange={(e) => snap.setPageJS(e.currentTarget.checked)} data-testid="page-js" />
     {t('preview.js')}
   </label>
+  <button class="cards-toggle" onclick={toggleCards} aria-expanded={shown} aria-controls="lr-preview-cards"
+          title={shown ? t('preview.cardsHide') : t('preview.cardsShow')} data-testid="cards-toggle">
+    {t('preview.cards')} <span class="count" data-testid="cards-count">{count}</span>
+    <span class="chev" aria-hidden="true">{shown ? '▸' : '◂'}</span>
+  </button>
 </div>
 {#if elsewhere}<div class="note" data-testid="preview-elsewhere">{t('preview.elsewhere', { path: elsewhere })}</div>{/if}
 {#if noFile}<div class="note" data-testid="preview-nofile">{t('preview.noFile', { path: noFile })}</div>{/if}
@@ -174,7 +235,8 @@
   {:else}
     <div class="note frame">{t('preview.unavailable')}</div>
   {/if}
-  <div class="cards" bind:this={cards} data-testid="preview-cards" style={__BADGE_VARS__}>
+  <!-- Folded away, not taken out: its forms keep what is typed, and openCard finds its cards. -->
+  <div class="cards" id="lr-preview-cards" hidden={!shown} bind:this={cards} data-testid="preview-cards" style={__BADGE_VARS__}>
     {#each forms as form (form)}<CommentForm fileKey={path} {form} />{/each}
     {#each items as { c, at }, k (c.id)}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -196,10 +258,14 @@
   .bar { display: flex; gap: 10px; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--divider); font-size: 12px; }
   .seg button { padding: 2px 10px; }
   .js { display: flex; gap: 4px; align-items: center; color: var(--muted); cursor: pointer; }
+  .cards-toggle { display: flex; gap: 6px; align-items: center; padding: 2px 10px; white-space: nowrap; }
+  .cards-toggle .count { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--divider); font-size: 11px; text-align: center; }
+  .chev { color: var(--muted); }
   .pv { display: flex; height: calc(100vh - var(--header-h) - 160px); min-height: 420px; }
   iframe, .frame { flex: 1; min-width: 0; border: none; background: #fff; }
   /* At most half the preview, so that a narrow window still shows the page. */
   .cards { width: 380px; max-width: 50%; flex-shrink: 0; overflow: auto; padding: 8px 10px; border-left: 1px solid var(--border); background: var(--panel); }
+  .cards[hidden] { display: none; }
   .card { position: relative; padding-left: 28px; cursor: pointer; border-radius: 8px; }
   .card.flash { animation: flash .5s ease-in-out 3; }
   @keyframes flash { 50% { background: rgba(255, 140, 0, .25); } }

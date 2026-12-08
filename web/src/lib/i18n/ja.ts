@@ -243,6 +243,9 @@ export const ja: Dict = {
   'preview.badge': 'コメント {n}: カードを表示',
   'preview.unavailable': 'プレビューサーバーを利用できません。',
   'preview.frameTitle': '{path} のレンダリングプレビュー',
+  'preview.cards': 'コメント',
+  'preview.cardsShow': 'コメント欄を表示',
+  'preview.cardsHide': 'コメント欄を折りたたむ',
 
   'snapshot.editable': '編集可能（ファイルツリーを右クリックで新規作成・名前変更・削除など）',
   'fs.menu': 'ファイル操作',

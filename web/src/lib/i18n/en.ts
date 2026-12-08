@@ -241,6 +241,9 @@ export const en: Dict = {
   'preview.badge': 'Comment {n}: show its card',
   'preview.unavailable': 'The preview server is not available.',
   'preview.frameTitle': 'Rendered preview of {path}',
+  'preview.cards': 'Comments',
+  'preview.cardsShow': 'Show the comment column',
+  'preview.cardsHide': 'Hide the comment column',
 
   'snapshot.editable': 'editable (right-click the file tree to create, rename, delete…)',
   'fs.menu': 'File operations',

@@ -56,11 +56,22 @@ export class UiStore {
   /** Global, like the file list width: a way of reading diffs, not a per-repo setting. */
   sideBySide = $state(false);
   chatOpen = $state(false);
+  /**
+   * The HTML preview's comment column shown (true) or folded away (false), as the reviewer last
+   * chose with its button: remembered per repo. Null until then: the preview decides by the
+   * comments the page has (see PreviewPane).
+   */
+  previewCards = $state<boolean | null>(null);
   /** The agent's last message the reviewer has seen (see unreadAnswers). */
   chatSeen = $state<string | number | null>(null);
   banner = $state.raw<Banner>(null);
   /** Open comment forms, by formKey(file path). */
   forms = $state<Record<string, CommentForm[]>>({});
+  /**
+   * The last request to open a form, a new object each time, even when it asks again for one
+   * already open: a view can show that form if it hides it (PreviewPane's folded column).
+   */
+  opened = $state.raw<{ form: CommentForm } | null>(null);
   /** The range being dragged out with the mouse. */
   drag = $state.raw<Range | null>(null);
   /** The last line clicked, so shift-click can extend it into a range. */
@@ -82,6 +93,8 @@ export class UiStore {
     this.display = prefs.get('display', 'diff') === 'snapshot' ? 'snapshot' : 'diff';
     this.filesShown = prefs.get('files', '1') !== '0';
     this.chatOpen = prefs.get('chat', '0') === '1';
+    const cards = prefs.get('previewCards', '');
+    this.previewCards = cards === '1' ? true : cards === '0' ? false : null;
     // The agent's last message seen; until the chat is next opened, the count an older page kept.
     this.chatSeen = prefs.get('chatSeenId', '') || +prefs.get('chatSeen', '0') || null;
     this.sideBySide = getGlobal(SBS_KEY) === '1';
@@ -140,6 +153,12 @@ export class UiStore {
     this.prefs.set('chat', open ? '1' : '0');
   }
 
+  /** The reviewer showed or folded the preview's comment column: remembered from now on. */
+  setPreviewCards(shown: boolean) {
+    this.previewCards = shown;
+    this.prefs.set('previewCards', shown ? '1' : '0');
+  }
+
   /** Remembers the agent's last message as seen (see unreadAnswers): its id, or null for none. */
   markChatSeen(id: string | null) {
     if (this.chatSeen === id) return;
@@ -166,11 +185,16 @@ export class UiStore {
     const key = formKey(file);
     const list = (this.forms[key] ??= []);
     const existing = list.find((f) => f.view === view && f.slot === slot && samePlace(f.target, target));
-    if (existing) return existing;
+    if (existing) {
+      this.opened = { form: existing };
+      return existing;
+    }
     const kept = list.filter((f) => f.text.trim());
     kept.push({ slot, view, branch, target, text: '', error: '' });
     this.forms[key] = kept;
-    return kept[kept.length - 1];
+    const form = this.forms[key][kept.length - 1]; // the state's proxy, as the views have it
+    this.opened = { form };
+    return form;
   }
 
   closeForm(file: string, form: CommentForm) {

@@ -241,6 +241,9 @@ export const zh = {
   'preview.badge': '评论 {n}：显示它的卡片',
   'preview.unavailable': '预览服务器不可用。',
   'preview.frameTitle': '{path} 的渲染预览',
+  'preview.cards': '评论',
+  'preview.cardsShow': '显示评论栏',
+  'preview.cardsHide': '收起评论栏',
 
   'snapshot.editable': '可编辑（右键文件树可新建、重命名、删除等）',
   'fs.menu': '文件操作',
