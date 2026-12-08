@@ -73,8 +73,16 @@ func (r *Repo) Download(p, rev string) (*Download, error) {
 				return nil, err
 			}
 			d.Folder = fi.IsDir()
+			if fi.Mode()&fs.ModeSymlink != 0 {
+				// A link is a file in the tree, but for a folder that became one while git
+				// still lists files in it, which the tree shows as a folder.
+				files, dirs, err := r.worktreeFolder(p)
+				if err == nil && len(files)+len(dirs) > 0 {
+					d.Folder, d.Files, d.Dirs = true, files, dirs
+				}
+			}
 		}
-		if d.Folder {
+		if d.Folder && d.Files == nil {
 			var err error
 			if d.Files, d.Dirs, err = r.worktreeFolder(p); err != nil {
 				return nil, err

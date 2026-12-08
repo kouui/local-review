@@ -355,3 +355,28 @@ func TestDownloadsOfFilesTooLarge(t *testing.T) {
 		t.Fatalf("big: %d with the whole body; want it cut off", resp.StatusCode)
 	}
 }
+
+// A folder that became a link while git still lists files in it is a folder in the tree, and
+// downloads as one, by where the link leads: an ignored folder only with ignored files shown.
+func TestDownloadAFolderThatBecameALink(t *testing.T) {
+	e := withIgnored(t)
+	root := e.repo.Root()
+	os.MkdirAll(filepath.Join(root, "lib"), 0o755)
+	os.WriteFile(filepath.Join(root, "lib", "index.js"), []byte("lib\n"), 0o644)
+	for _, args := range [][]string{{"add", "lib"}, {"commit", "-qm", "lib"}} {
+		if out, err := gitIn(root, args...); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	os.RemoveAll(filepath.Join(root, "lib"))
+	if err := os.Symlink("node_modules/pkg", filepath.Join(root, "lib")); err != nil {
+		t.Fatal(err)
+	}
+	if code, body, h := e.download(q("path", "lib", "ignored", "1")); code != 200 || h["Content-Type"] != "application/zip" ||
+		!reflect.DeepEqual(unzip(t, body), map[string]string{"index.js": "pkg\n"}) {
+		t.Fatalf("lib on: %d %v", code, h)
+	}
+	if code, v := e.get("/api/download?path=lib"); code != 403 || v["reason"] != "ignored" {
+		t.Fatalf("lib off: %d %v", code, v)
+	}
+}
