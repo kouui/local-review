@@ -109,6 +109,10 @@ export class SnapshotStore {
   private get readRev(): string {
     return this.rev ? (this.tree?.commit ?? this.rev) : '';
   }
+  /** The URL that downloads a file or folder ("" the top) as the tree lists it now (see api.downloadUrl). */
+  downloadUrl(path: string): string {
+    return api.downloadUrl(path, this.readRev, this.ig);
+  }
   /** The revision the preview serves: the commit the tree was read from, or the working tree. */
   previewRev = $derived(this.rev ? (this.tree?.commit ?? null) : WORKTREE);
   /** Comment forms belong to the revision they were opened on (see UiStore.openForm). */
