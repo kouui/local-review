@@ -283,9 +283,18 @@ test("dialogs and the HTML preview's comment column stay inside the window at 16
     await expect(conflict).toBeHidden();
     await expect(page.getByTestId('dirty')).toBeHidden();
 
-    // The preview's comment column takes no more than half of the preview.
+    // A page without comments starts with its comment column folded away: the page takes the
+    // preview's whole width, and the column's button stays in the window.
     await openFile(page, `${DIR}/page.html`);
     await expect(page.getByTestId('preview-frame')).toBeVisible();
+    await expect(page.getByTestId('preview-cards')).toBeHidden();
+    await check("the comment column's button", page.getByTestId('cards-toggle'), async (width) => {
+      const pv = await box(page.getByTestId('preview-frame'));
+      const bar = await box(page.getByTestId('preview-bar'));
+      if (Math.abs(pv.width - bar.width) > 0.5) problems.push(`${width}px: the page is ${pv.width}px wide, the preview ${bar.width}px`);
+    });
+    // Shown, the column takes no more than half of the preview.
+    await page.getByTestId('cards-toggle').click();
     await check('the comment column', page.getByTestId('preview-cards'), async (width) => {
       const pv = await box(page.getByTestId('preview-frame'));
       const cards = await box(page.getByTestId('preview-cards'));
@@ -294,6 +303,7 @@ test("dialogs and the HTML preview's comment column stay inside the window at 16
     expect(problems).toEqual([]);
   } finally {
     await page.setViewportSize({ width: 1400, height: 900 });
+    await page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(':previewCards')).forEach((k) => localStorage.removeItem(k)));
     writeFileSync(join(env.repo, path), 'one\n');
     if (await page.getByTestId('snap-rev').isVisible()) await page.locator('header .display button').last().click();
   }
