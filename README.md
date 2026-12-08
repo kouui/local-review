@@ -54,7 +54,7 @@ Any agent that runs shell commands can follow them. They are only needed while y
 - **Every diff you need**: the branch vs its base (uncommitted and untracked files included), one commit at a time, uncommitted changes only, **since your last review**, against any commit, or a stack of branches (`stack.conf`). Side-by-side, hide whitespace, files grouped as code / tests / resources / project.
 - **Comments on lines, ranges, whole files, text or HTML elements.** When the code changes they move with it; when it's gone they're marked outdated.
 - **Chat with the agent** about the change, quoting code. It can offer follow-ups you send with one click, and the page shows whether an agent is watching.
-- **Snapshot view** of the working tree or any commit, with syntax highlighting, and a **rendered HTML preview** where you pick an element or select text to comment on. **Ignored files** (off by default, remembered per repo) also lists what git ignores, muted, to read, comment on and edit; ignored folders such as `node_modules` open on demand. They are never in a diff.
+- **Snapshot view** of the working tree or any commit, with syntax highlighting, and a **rendered HTML preview** where you pick an element or select text to comment on. **Ignored files** (off by default, remembered per repo) also lists what git ignores, muted, to read, comment on and edit; ignored folders such as `node_modules` open on demand. They are never in a diff. Right-click a file or folder to download it (a folder as a zip of what the tree lists), in the working tree or at a commit.
 - **Edit in place**: a plain-text editor and file operations (new, rename/move, copy, delete to a restorable trash). Comments follow edits and renames.
 - **Many worktrees, one server**: run `local-review serve` in each; the first starts the server (port 7400), the others join it and appear in a switcher.
 - Dark mode (follows your system), Chinese, English and Japanese UI (follows your browser's language), shortcuts (`r` refresh, `[` `]` commits, `f` files, `s` side-by-side, `c` chat). In narrower windows (1024px and up work well) the chat opens over the diff instead of squeezing it, and below 960px so does the file tree.
@@ -85,7 +85,7 @@ The server listens on 127.0.0.1 only and makes no outbound requests. Nothing is 
 - `refs/local-review/<review-id>` snapshots the working tree at each submitted review, for "since your last review" (your index and stash are untouched);
 - `~/.local-review/worktrees.json` (or `$LOCAL_REVIEW_HOME`) lists the worktrees the server brings back after a restart.
 
-Nothing in `.git`, and no secret-looking file, is ever listed, shown, previewed or written, toggle or not, by path or through a symlink: `.env` and `.env.*` (not `.example` `.sample` `.template` `.dist`), `*.key` `*.pem` `*.p12` `*.pfx` `*.ppk` `*.keystore` `*.jks`, `id_rsa*` `id_dsa*` `id_ecdsa*` `id_ed25519*`, `.netrc` `_netrc` `.pypirc` `.git-credentials` `.htpasswd` `credentials.json`. A diff lists such files without their lines.
+Nothing in `.git`, and no secret-looking file, is ever listed, shown, previewed, downloaded or written, toggle or not, by path or through a symlink: `.env` and `.env.*` (not `.example` `.sample` `.template` `.dist`), `*.key` `*.pem` `*.p12` `*.pfx` `*.ppk` `*.keystore` `*.jks`, `id_rsa*` `id_dsa*` `id_ecdsa*` `id_ed25519*`, `.netrc` `_netrc` `.pypirc` `.git-credentials` `.htpasswd` `credentials.json`. A diff lists such files without their lines.
 
 ## Development
 
