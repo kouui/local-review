@@ -300,33 +300,35 @@ var ErrNotServed = errors.New("not served")
 // (they may hold secrets of any name); nothing under .git and nothing secret-looking is ever
 // served. All of it holds for where a symlink leads, too.
 func (r *Repo) RawFile(p, rev string) ([]byte, error) {
+	data, size, err := r.rawFile(p, rev)
+	if err == nil && data == nil && size > MaxRawSize {
+		return nil, fmt.Errorf("%s is too large to preview", p)
+	}
+	return data, err
+}
+
+// rawFile is RawFile's read: data is nil, with the size, for a file bigger than MaxRawSize.
+func (r *Repo) rawFile(p, rev string) (data []byte, size int64, err error) {
 	if err := cleanPath(p); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if err := workspace.Denied(p); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrNotServed, err)
+		return nil, 0, fmt.Errorf("%w: %w", ErrNotServed, err)
 	}
-	var data []byte
-	var size int64
 	if rev == Worktree {
-		var err error
 		if data, size, err = r.WS.ReadFileChecked(p, MaxRawSize, r.rule().Check); err != nil {
 			if errors.Is(err, workspace.ErrGitDir) || errors.Is(err, workspace.ErrSecret) || errors.Is(err, workspace.ErrHidden) {
 				err = fmt.Errorf("%w: %w", ErrNotServed, err)
 			}
-			return nil, err
+			return nil, 0, err
 		}
-	} else {
-		var ok bool
-		var err error
-		if data, size, ok, err = r.Git.RevFile(rev, p, MaxRawSize); err != nil || !ok {
-			return nil, fs.ErrNotExist
-		}
+		return data, size, nil
 	}
-	if data == nil && size > MaxRawSize {
-		return nil, fmt.Errorf("%s is too large to preview", p)
+	data, size, ok, err := r.Git.RevFile(rev, p, MaxRawSize)
+	if err != nil || !ok {
+		return nil, 0, fs.ErrNotExist
 	}
-	return data, nil
+	return data, size, nil
 }
 
 // blobID is git's object id of a blob with this content.

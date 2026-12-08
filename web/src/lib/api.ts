@@ -65,6 +65,12 @@ export const api = {
   /** One working-tree folder's entries: how a folder git ignores is listed once it is opened. */
   dir: (path: string, ignored = false) => call<DirListing>(`/api/dir?${qs({ path, ignored: ig(ignored) })}`),
   file: (path: string, rev: string, ignored = false) => call<FileContent>(`/api/file?${qs({ path, rev, ignored: ig(ignored) })}`),
+  /**
+   * The URL that downloads a file of the tree as it is, or a folder as a zip of what the tree
+   * lists in it ("" for the top of the tree), at rev ("" for the working tree).
+   */
+  downloadUrl: (path: string, rev: string, ignored = false) =>
+    `${basePath(location.pathname)}/api/download?${qs({ path: path || undefined, rev: rev || undefined, ignored: ig(ignored) })}`,
   anchors: (path: string, rev: string, ignored = false) => call<Anchors>(`/api/anchors?${qs({ path, rev, ignored: ig(ignored) })}`),
   revs: () => call<Revs>('/api/revs'),
   addComment: (data: Record<string, unknown>) => call<Comment>('/api/comments', data),

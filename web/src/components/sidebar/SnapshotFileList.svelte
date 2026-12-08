@@ -2,9 +2,10 @@
   // The snapshot's files as a tree, with a filter. In the working tree it also takes file
   // operations: a context menu (new file or folder, rename, copy, paste, delete), their keys on
   // the item with focus (F2, Ctrl/⌘+C and V, Del), dragging an item onto a folder to move it, and
-  // the trash. History revisions are read-only and offer none of it. "Ignored files" lists the
-  // files git ignores too, muted, and the folders it ignores as a whole closed: such a folder is
-  // read when it is opened (see SnapshotStore.toggleDir), and is never opened by "expand all".
+  // the trash. Its menu also downloads a file, or a folder (or the whole tree) as a zip, which is
+  // all it offers at a history revision, read-only. "Ignored files" lists the files git ignores
+  // too, muted, and the folders it ignores as a whole closed: such a folder is read when it is
+  // opened (see SnapshotStore.toggleDir), and is never opened by "expand all".
   import { t } from '../../lib/i18n/index.svelte';
   import { allDirs, dirsOf, fileTree, type DirNode, type FileNode } from '../../lib/tree';
   import { useApp } from '../../lib/state/app.svelte';
@@ -155,8 +156,17 @@
     });
   }
 
+  /** Downloads a file, or a folder as a zip (the top of the tree for null). */
+  function download(item: Item | null) {
+    const a = document.createElement('a');
+    a.href = snap.downloadUrl(item?.path ?? '');
+    a.download = '';
+    document.body.append(a);
+    a.click();
+    a.remove();
+  }
+
   function onContextMenu(e: MouseEvent) {
-    if (!snap.writable) return;
     e.preventDefault();
     const item = itemOf(e.target);
     if (item) sel = item;
@@ -301,15 +311,20 @@
 {#if menu}
   {@const item = menu.item}
   <div class="menu" role="menu" aria-label={t('fs.menu')} data-testid="fs-menu" style:left="{menu.x}px" style:top="{menu.y}px">
-    <button role="menuitem" data-act="new-file" onclick={() => menuAct(newFile)}>{t('fs.newFile')}</button>
-    <button role="menuitem" data-act="new-folder" onclick={() => menuAct(newFolder)}>{t('fs.newFolder')}</button>
-    {#if item}
+    {#if snap.writable}
+      <button role="menuitem" data-act="new-file" onclick={() => menuAct(newFile)}>{t('fs.newFile')}</button>
+      <button role="menuitem" data-act="new-folder" onclick={() => menuAct(newFolder)}>{t('fs.newFolder')}</button>
+      {#if item}
+        <hr />
+        <button role="menuitem" data-act="rename" onclick={() => menuAct((i) => i && rename(i))}>{t('fs.rename')}<kbd>F2</kbd></button>
+        <button role="menuitem" data-act="copy" onclick={() => menuAct((i) => i && copy(i))}>{t('fs.copy')}<kbd>Ctrl/⌘+C</kbd></button>
+      {/if}
+      <button role="menuitem" data-act="paste" disabled={!snap.clipboard} onclick={() => menuAct(paste)}>{t('fs.paste')}<kbd>Ctrl/⌘+V</kbd></button>
       <hr />
-      <button role="menuitem" data-act="rename" onclick={() => menuAct((i) => i && rename(i))}>{t('fs.rename')}<kbd>F2</kbd></button>
-      <button role="menuitem" data-act="copy" onclick={() => menuAct((i) => i && copy(i))}>{t('fs.copy')}<kbd>Ctrl/⌘+C</kbd></button>
     {/if}
-    <button role="menuitem" data-act="paste" disabled={!snap.clipboard} onclick={() => menuAct(paste)}>{t('fs.paste')}<kbd>Ctrl/⌘+V</kbd></button>
-    {#if item}
+    <button role="menuitem" data-act="download" onclick={() => menuAct(download)}
+      >{!item ? t('fs.downloadAll') : item.dir ? t('fs.downloadZip') : t('fs.download')}</button>
+    {#if snap.writable && item}
       <hr />
       <button role="menuitem" class="danger" data-act="delete" onclick={() => menuAct((i) => i && remove(i))}>{t('fs.delete')}<kbd>Del</kbd></button>
     {/if}

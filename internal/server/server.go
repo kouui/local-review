@@ -219,6 +219,9 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request) {
 		} else {
 			v, err = repo.SnapshotFile(q["path"], q["rev"])
 		}
+	case p == "/api/download":
+		s.download(w, repo, q)
+		return
 	case p == "/api/anchors":
 		if q["path"] == "" {
 			err = errors.New("path is required")
@@ -243,6 +246,54 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.json(w, v, http.StatusOK)
+}
+
+// download answers /api/download?path=&rev=&ignored= (as /api/file takes them; no path is the
+// top of the tree) with a file of the Snapshot view's tree as it is, or a folder as a zip of what
+// the tree lists in it (see review.Download), as an attachment. What can't be downloaded is
+// refused with a JSON error before anything is sent; a zip that fails part way (over
+// review.MaxZipSize, say) is cut off, so the browser sees the download fail rather than keep
+// half a zip.
+func (s *Server) download(w http.ResponseWriter, repo *review.Repo, q map[string]string) {
+	d, err := repo.Download(q["path"], q["rev"])
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Disposition", attachment(d.Name))
+	h.Set("X-Content-Type-Options", "nosniff")
+	if !d.Folder {
+		s.send(w, http.StatusOK, d.Data, "application/octet-stream")
+		return
+	}
+	h.Set("Content-Type", "application/zip")
+	h.Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	if err := repo.WriteZip(d, w); err != nil {
+		panic(http.ErrAbortHandler)
+	}
+}
+
+// attachment is a Content-Disposition for saving a file under name (RFC 6266): an ASCII
+// stand-in for old clients, and the name itself in UTF-8 (RFC 5987).
+func attachment(name string) string {
+	var ascii, enc strings.Builder
+	for _, r := range name {
+		if r < 0x20 || r > 0x7e || r == '"' || r == '\\' {
+			ascii.WriteByte('_')
+		} else {
+			ascii.WriteRune(r)
+		}
+	}
+	for _, b := range []byte(name) {
+		if 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z' || '0' <= b && b <= '9' || strings.IndexByte("!#$&+-.^_`|~", b) >= 0 {
+			enc.WriteByte(b)
+		} else {
+			fmt.Fprintf(&enc, "%%%02X", b)
+		}
+	}
+	return fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, ascii.String(), enc.String())
 }
 
 // asset serves one of the built UI's files. Only names listed in assets/ are served, so a path

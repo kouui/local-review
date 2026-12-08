@@ -1,5 +1,5 @@
 // Where files can't be changed: a history snapshot and the Diff view offer no file operations
-// and no editor; a file over 2 MB opens read-only with a notice; and the API refuses paths that
+// and no editor (a history snapshot's menu only downloads); a file over 2 MB opens read-only with a notice; and the API refuses paths that
 // leave the worktree or reach into .git, changing nothing on disk.
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -28,10 +28,18 @@ test.afterAll(() => {
   rmSync(outside, { recursive: true, force: true });
 });
 
-/** No way to change files is offered: no menu, no keys, no dragging, no trash, no editor. */
-async function noFileOperations(page: Page, row: string) {
+/**
+ * No way to change files is offered: no keys, no dragging, no trash, no editor, and a menu with
+ * only these items (none: no menu).
+ */
+async function noFileOperations(page: Page, row: string, menu: string[] = []) {
   const r = page.locator(`aside ${row}`).first();
   await r.click({ button: 'right' });
+  if (menu.length) {
+    await expect(page.getByTestId('fs-menu').getByRole('menuitem')).toHaveCount(menu.length);
+    expect(await page.getByTestId('fs-menu').getByRole('menuitem').evaluateAll((els) => els.map((e) => e.getAttribute('data-act')))).toEqual(menu);
+    await page.keyboard.press('Escape');
+  }
   await expect(page.getByTestId('fs-menu')).toHaveCount(0);
   await r.focus();
   for (const key of ['F2', 'Delete', 'Control+c', 'Control+v']) await page.keyboard.press(key);
@@ -57,7 +65,7 @@ test('a history snapshot and the Diff view offer no file operations or editor', 
   await rev.press('Enter');
   await expect(page.getByTestId('snap-meta')).toContainText('只读');
   await openFile(page, BUILD);
-  await noFileOperations(page, `[data-path="${BUILD}"]`);
+  await noFileOperations(page, `[data-path="${BUILD}"]`, ['download']);
   await expect(page.locator('main')).not.toContainText('small, edited');
 
   // The Diff view's file list has none of it either.
