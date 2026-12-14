@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/kouui/local-review/internal/textutil"
 )
@@ -33,9 +34,24 @@ func Run(dir string, env []string, args ...string) (string, error) {
 	return out, nil
 }
 
-func run(dir string, env []string, args ...string) (string, []byte, error) {
+// started counts the git processes run, for Started.
+var started atomic.Int64
+
+// Started is how many git processes this program has started so far: tests use it to check
+// how many a piece of work takes.
+func Started() int64 { return started.Load() }
+
+// command is `git -c core.quotePath=false <args>`, to run in dir. Every git process is started
+// from one, so Started counts them all.
+func command(dir string, args ...string) *exec.Cmd {
+	started.Add(1)
 	cmd := exec.Command("git", append([]string{"-c", "core.quotePath=false"}, args...)...)
 	cmd.Dir = dir
+	return cmd
+}
+
+func run(dir string, env []string, args ...string) (string, []byte, error) {
+	cmd := command(dir, args...)
 	if env != nil {
 		cmd.Env = append(os.Environ(), env...)
 	}
@@ -188,8 +204,7 @@ func (r *Repo) RevFileText(rev, path string) (text string, ok bool) {
 
 // runBytes runs git in the worktree root and returns its raw stdout.
 func (r *Repo) runBytes(args ...string) ([]byte, error) {
-	cmd := exec.Command("git", append([]string{"-c", "core.quotePath=false"}, args...)...)
-	cmd.Dir = r.Root
+	cmd := command(r.Root, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
@@ -311,8 +326,7 @@ func (r *Repo) IgnoredOf(paths []string) (map[string]bool, error) {
 	if len(paths) == 0 {
 		return out, nil
 	}
-	cmd := exec.Command("git", "-c", "core.quotePath=false", "check-ignore", "-z", "--stdin")
-	cmd.Dir = r.Root
+	cmd := command(r.Root, "check-ignore", "-z", "--stdin")
 	cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
