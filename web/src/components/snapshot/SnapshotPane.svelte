@@ -7,7 +7,7 @@
   // Threads come from /api/anchors, placed in the very content shown.
   import { untrack } from 'svelte';
   import { t } from '../../lib/i18n/index.svelte';
-  import { isHTML, revTag } from '../../lib/location';
+  import { isHTML, isSVG, revTag } from '../../lib/location';
   import { isImage, MAX_RAW_SIZE, previewFile, previewRoot } from '../../lib/previewUrl';
   import { splitText } from '../../lib/text';
   import { useApp } from '../../lib/state/app.svelte';
@@ -38,7 +38,7 @@
   /** An image, loaded from the preview server without scripts (a file too big for it is a notice). */
   const image = $derived(!!content && isImage(content.path) && !!meta.preview_nojs);
   /** An SVG, which is text too: shown as an image or as source. */
-  const svg = $derived(image && /\.svg$/i.test(content?.path ?? '') && !!content?.text);
+  const svg = $derived(image && isSVG(content?.path) && !!content?.text);
   const asImage = $derived(image && (!svg || snap.render));
   /** The image's URL: another for each content read, so that an image changed on disk is loaded again. */
   const imageSrc = $derived.by(() => {

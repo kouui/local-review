@@ -3,7 +3,8 @@
 // and with "Ignored files" on. An image fits the width (never enlarged) and a click shows it at its
 // actual size; its pixel size and file size are shown. One the preview serves (up to 64 MB) shows
 // even when it is too big for the text view; a bigger one, or one that doesn't load, is a notice.
-// An SVG is shown rendered or as source, and its scripts never run.
+// An SVG is shown rendered or as source, and its scripts never run; a chat reference to one of its
+// lines shows the source.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -319,6 +320,31 @@ test('an SVG is rendered by default or shown as source, and its script never run
   await svgDoc.goto(`${meta.preview}/tipcalc/worktree/js/${DIR}/logo.svg`);
   await expect.poll(() => svgDoc.evaluate(() => document.documentElement.getAttribute('data-ran'))).toBe('1');
   await svgDoc.close();
+});
+
+test('a chat reference to a line of a rendered SVG shows its source and lights the line up', async ({ page }) => {
+  const line = SVG.split('\n').findIndex((l) => l.startsWith('<rect')) + 1;
+  await api('/api/chat', {
+    body: 'This rect in the SVG',
+    ref: { target: { path: `${DIR}/logo.svg`, rev: 'worktree', side: null }, selector: { type: 'lines', line } },
+  });
+  await open(page);
+  await snapshotView(page);
+  await openImage(page, 'logo.svg', [120, 80]);
+  const toggle = page.getByTestId('render-toggle');
+  await expect(toggle.getByRole('button', { name: '渲染' })).toHaveClass(/on/);
+  try {
+    await page.locator('body').press('c');
+    const msg = page.getByTestId('chat').getByTestId('chat-msg').filter({ hasText: 'This rect in the SVG' });
+    await msg.locator('.ref-chip').click();
+    // Quickly: the line is lit for only 2 s, and a jump that never finds its row waits 30 s.
+    await expect(page.locator(`[data-testid=viewer] tr.ln[data-line="${line}"]`)).toHaveClass(/\bsel\b/, { timeout: 3000 });
+    await expect(toggle.getByRole('button', { name: '源码' })).toHaveClass(/on/);
+    await expect(image(page)).toHaveCount(0);
+    await expect(page.locator('.banner')).toHaveCount(0);
+  } finally {
+    await page.getByTestId('render-toggle').getByRole('button', { name: '渲染' }).click();
+  }
 });
 
 test('an ignored image shows only with "Ignored files" on', async ({ page }) => {
