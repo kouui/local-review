@@ -81,8 +81,9 @@ func (b *Blobs) File(path string, limit int64) (data []byte, size int64, ok bool
 	}
 	data, size, ok, err = b.read(path, limit)
 	if err != nil {
-		b.err = fmt.Errorf("git cat-file --batch failed: %w %s", err, textutil.Strip(textutil.DecodeUTF8(b.stderr.Bytes())))
+		// Its stderr is copied in until the process is waited for: read only once stopped.
 		b.stop()
+		b.err = fmt.Errorf("git cat-file --batch failed: %w %s", err, textutil.Strip(textutil.DecodeUTF8(b.stderr.Bytes())))
 		return nil, 0, false, b.err
 	}
 	return data, size, ok, nil

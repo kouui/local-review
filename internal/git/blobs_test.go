@@ -140,3 +140,49 @@ func TestBlobsClose(t *testing.T) {
 		t.Fatalf("read again: %v; want %v", again, err)
 	}
 }
+
+// A batch that git fails in the middle of an object (one whose stored copy is cut short) fails
+// with what git said about it, and every read after it fails the same way.
+func TestBlobsFailWithGitsMessage(t *testing.T) {
+	r := testutil.Init(t)
+	var text strings.Builder
+	for i := range 20000 {
+		fmt.Fprintf(&text, "line %d %x\n", i, i*7919)
+	}
+	r.Write("cut.txt", text.String())
+	r.Write("a.txt", "a\n")
+	r.Git("add", "-A")
+	r.Git("commit", "-qm", "files")
+	oid := r.Git("rev-parse", "HEAD:cut.txt")
+	obj := filepath.Join(r.Dir, ".git", "objects", oid[:2], oid[2:])
+	st, err := os.Stat(obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(obj, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The header still reads, so git starts writing the content and fails partway.
+	if err := os.Truncate(obj, st.Size()/2); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := Open(r.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := repo.Blobs("HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if data, _, ok, err := b.File("a.txt", 1<<20); string(data) != "a\n" || !ok || err != nil {
+		t.Fatalf("a.txt: %q %v %v", data, ok, err)
+	}
+	_, _, _, err = b.File("cut.txt", 1<<20)
+	if err == nil || !strings.Contains(err.Error(), "unable to stream "+oid) {
+		t.Fatalf("cut.txt: %v; want git's message", err)
+	}
+	if _, _, _, again := b.File("a.txt", 1<<20); fmt.Sprint(again) != fmt.Sprint(err) || fmt.Sprint(b.Err()) != fmt.Sprint(err) {
+		t.Fatalf("read again: %v, Err %v; want %v", again, b.Err(), err)
+	}
+}
