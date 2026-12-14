@@ -11,7 +11,9 @@
   import Markdown from '../common/Markdown.svelte';
   import Loc from '../common/Loc.svelte';
 
-  let { c, showLoc, fileKey = null }: { c: Comment; showLoc: boolean; fileKey?: string | null } = $props();
+  // onsource, where the thread's lines aren't shown (an SVG shown as an image): a button that
+  // shows them in the source.
+  let { c, showLoc, fileKey = null, onsource }: { c: Comment; showLoc: boolean; fileKey?: string | null; onsource?: () => void } = $props();
   const { review, ui } = useApp();
 
   let replyText = $state('');
@@ -23,6 +25,9 @@
   const folded = $derived((c.status === 'resolved' || (c.status === 'addressed' && !!c.outdated)) && !ui.unfolded.has(c.id));
   const lang = $derived(langFor(pathOf(c)));
   const ranged = $derived(!showLoc && !c.outdated && !!c.current_start && !!c.current_line && c.current_start < c.current_line);
+  const sourceTitle = $derived(t('thread.showInSourceTitle', {
+    n: c.current_start && c.current_line && c.current_start < c.current_line ? 2 : 1, lines: linesLabel(c.current_start, c.current_line),
+  }));
   const msgs = $derived([{ author: c.author, body: c.body, at: c.submitted_at || c.created_at }, ...c.replies]);
   // The code a thread is about, where it isn't shown right above it: a line comment's original
   // context (when it is away from its line, or the line is gone), and always a quote.
@@ -87,6 +92,7 @@
     <span class="badge {c.status}">{t(`status.${c.status}`)}</span>
     {#if c.outdated}<span class="badge outdated">{t('status.outdated')}</span>{/if}
     <span class="loc">{#if showLoc || c.outdated}<Loc loc={c} />{:else if element}<span data-content>{elementText(element.css, element.text)}</span>{:else if ranged}{t('thread.lines', { lines: linesLabel(c.current_start, c.current_line) })}{/if}{#if folded}&nbsp;<span data-content>{c.body.slice(0, 80)}</span>{/if}</span>
+    {#if onsource}<button class="link" onclick={onsource} title={sourceTitle} data-act="goto-line">{t('thread.showInSource')}</button>{/if}
     <span class="id" data-content>{c.id}</span>
     {#if c.status === 'draft'}
       <button class="link" onclick={startEdit} disabled={busy}>{t('thread.edit')}</button>

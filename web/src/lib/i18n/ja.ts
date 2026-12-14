@@ -136,6 +136,8 @@ export const ja: Dict = {
   'loc.file': '（ファイル全体）',
   'loc.originally': ['元の {lines} 行目', '元の {lines} 行目'],
   'thread.lines': '{lines} 行目',
+  'thread.showInSource': 'ソースで表示',
+  'thread.showInSourceTitle': ['ソースに切り替えて {lines} 行目を表示', 'ソースに切り替えて {lines} 行目を表示'],
   'thread.fold': '折りたたむ',
   'thread.unfold': '展開',
   'thread.edit': '編集',

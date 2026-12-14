@@ -134,6 +134,8 @@ export const zh = {
   'loc.file': '（整个文件）',
   'loc.originally': ['原第 {lines} 行', '原第 {lines} 行'],
   'thread.lines': '第 {lines} 行',
+  'thread.showInSource': '在源码中查看',
+  'thread.showInSourceTitle': ['切换到源码，定位到第 {lines} 行', '切换到源码，定位到第 {lines} 行'],
   'thread.fold': '折叠',
   'thread.unfold': '展开',
   'thread.edit': '编辑',

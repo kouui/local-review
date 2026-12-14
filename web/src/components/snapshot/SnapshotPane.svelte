@@ -3,7 +3,8 @@
   // and ranges of a text file take comments like the diff; any file (binary too) takes a comment
   // on the whole file. An HTML file is shown rendered (PreviewPane), where elements and text take
   // comments, or as source, where an element's comment sits under the lines of its element. An
-  // image is shown as one (ImageView), an SVG as an image or as source, as an HTML file is.
+  // image is shown as one (ImageView), an SVG as an image or as source, as an HTML file is; shown
+  // as an image, the threads on its lines are listed above it, each with a way to its lines.
   // Threads come from /api/anchors, placed in the very content shown.
   import { untrack } from 'svelte';
   import { t } from '../../lib/i18n/index.svelte';
@@ -11,6 +12,7 @@
   import { isImage, MAX_RAW_SIZE, previewFile, previewRoot } from '../../lib/previewUrl';
   import { splitText } from '../../lib/text';
   import { useApp } from '../../lib/state/app.svelte';
+  import { showSnapshotLines } from '../../lib/state/jump';
   import type { AnchorAt, Comment } from '../../lib/types';
   import FileViewer from './FileViewer.svelte';
   import Editor from './Editor.svelte';
@@ -21,7 +23,8 @@
   import Thread from '../comments/Thread.svelte';
   import CommentForm from '../comments/CommentForm.svelte';
 
-  const { meta, snap, review, ui } = useApp();
+  const app = useApp();
+  const { meta, snap, review, ui } = app;
   const commit = $derived(snap.tree?.commit ?? null);
   const content = $derived(snap.content && snap.content.path === snap.selected ? snap.content : null);
   const lineCount = $derived(content?.text ? splitText(content.text).length : 0);
@@ -91,6 +94,13 @@
     all.sort((x, y) => order(x.c) - order(y.c));
     return { lines, outside, all };
   });
+  /**
+   * An SVG shown as an image has no lines to put threads under: those on its lines are listed
+   * above it, in the order of the file (outdated ones are in placed.outside, as in the source).
+   */
+  const imageLines = $derived(svg && asImage
+    ? [...placed.lines.values()].flat().sort((x, y) => (x.current_start || x.current_line!) - (y.current_start || y.current_line!))
+    : []);
   const forms = $derived(snap.selected ? ui.formsFor(snap.selected, snap.viewKey) : []);
   const fileForms = $derived(forms.filter((f) => f.slot === 'file'));
 
@@ -173,9 +183,12 @@
     {#if editing && snap.saveError}
       <div class="note"><span class="err" data-testid="save-error" data-content>{t('editor.saveFailed', { error: snap.saveError })}</span></div>
     {/if}
-    {#if content && !rendered && !editing && (placed.outside.length || fileForms.length)}
+    {#if content && !rendered && !editing && (placed.outside.length || imageLines.length || fileForms.length)}
       <div class="outside" data-testid="file-threads">
         {#each placed.outside as c (c.id)}<Thread {c} showLoc />{/each}
+        {#each imageLines as c (c.id)}
+          <Thread {c} showLoc onsource={() => void showSnapshotLines(app, content.path, c.current_line!, c.current_start)} />
+        {/each}
         {#each fileForms as form (form)}<CommentForm fileKey={snap.selected} {form} />{/each}
       </div>
     {/if}
