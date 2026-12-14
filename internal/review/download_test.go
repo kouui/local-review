@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -230,7 +232,11 @@ func TestZipAtACommitLeavesNoGitRunning(t *testing.T) {
 	}
 	fx := testutil.Init(t)
 	for i := range 50 {
-		fx.Write(fmt.Sprintf("top/f%02d.txt", i), strings.Repeat("x", 1000))
+		// Random, so they don't deflate to next to nothing: the zip reaches the writer before
+		// its end, past what archive/zip buffers.
+		b := make([]byte, 1000)
+		rand.NewChaCha8([32]byte{byte(i)}).Read(b)
+		fx.Write(fmt.Sprintf("top/f%02d.bin", i), string(b))
 	}
 	fx.Write("top/zz.bin", string(make([]byte, MaxRawSize+1)))
 	fx.Git("add", "-A")
@@ -243,29 +249,39 @@ func TestZipAtACommitLeavesNoGitRunning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, w := range map[string]io.Writer{"too large": io.Discard, "writer failing": &failingWriter{n: 2000}} {
-		if err := repo.WriteZip(d, w); err == nil {
-			t.Fatalf("%s: no error", name)
-		}
+	small := *d
+	small.Files = slices.DeleteFunc(slices.Clone(d.Files), func(q string) bool { return q == "top/zz.bin" })
+	if len(small.Files) != 50 {
+		t.Fatalf("files: %q", d.Files)
+	}
+	running := func(name string) {
+		t.Helper()
 		if kids := children(t); len(kids) > 0 {
 			t.Errorf("%s: still running: %v", name, kids)
 		}
 	}
-	d.Files = d.Files[:len(d.Files)-1]
-	if err := repo.WriteZip(d, io.Discard); err != nil {
+	if err := repo.WriteZip(d, io.Discard); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("too large: %v; want ErrTooLarge", err)
+	}
+	running("too large")
+	if err := repo.WriteZip(&small, &failingWriter{n: 2000}); !errors.Is(err, errGone) {
+		t.Fatalf("writer failing: %v; want the writer's error", err)
+	}
+	running("writer failing")
+	if err := repo.WriteZip(&small, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if kids := children(t); len(kids) > 0 {
-		t.Errorf("done: still running: %v", kids)
-	}
+	running("done")
 }
+
+var errGone = errors.New("gone")
 
 // failingWriter fails once n bytes are written.
 type failingWriter struct{ n int }
 
 func (w *failingWriter) Write(p []byte) (int, error) {
 	if w.n -= len(p); w.n < 0 {
-		return 0, errors.New("gone")
+		return 0, errGone
 	}
 	return len(p), nil
 }
