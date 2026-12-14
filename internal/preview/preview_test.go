@@ -294,3 +294,16 @@ func TestHeadStart(t *testing.T) {
 		}
 	}
 }
+
+// The images the Snapshot view shows get their type by extension, whatever its case and whatever
+// the system's own table says (Go's has no .bmp).
+func TestImageTypes(t *testing.T) {
+	for name, want := range map[string]string{
+		"a.png": "image/png", "a.JPG": "image/jpeg", "a.jpeg": "image/jpeg", "a.Gif": "image/gif", "a.webp": "image/webp",
+		"a.avif": "image/avif", "a.ico": "image/x-icon", "a.BMP": "image/bmp", "a.svg": "image/svg+xml",
+	} {
+		if got := contentType(name, []byte("BM")); got != want {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+}
