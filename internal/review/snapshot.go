@@ -309,6 +309,12 @@ func (r *Repo) RawFile(p, rev string) ([]byte, error) {
 
 // rawFile is RawFile's read: data is nil, with the size, for a file bigger than MaxRawSize.
 func (r *Repo) rawFile(p, rev string) (data []byte, size int64, err error) {
+	return r.rawFileIn(p, rev, nil)
+}
+
+// rawFileIn is rawFile, reading a commit's file from blobs (a batch of that commit) when given
+// one, with the same checks. A failure of the batch itself is blobs.Err.
+func (r *Repo) rawFileIn(p, rev string, blobs *git.Blobs) (data []byte, size int64, err error) {
 	if err := cleanPath(p); err != nil {
 		return nil, 0, err
 	}
@@ -324,7 +330,12 @@ func (r *Repo) rawFile(p, rev string) (data []byte, size int64, err error) {
 		}
 		return data, size, nil
 	}
-	data, size, ok, err := r.Git.RevFile(rev, p, MaxRawSize)
+	var ok bool
+	if blobs != nil {
+		data, size, ok, err = blobs.File(p, MaxRawSize)
+	} else {
+		data, size, ok, err = r.Git.RevFile(rev, p, MaxRawSize)
+	}
 	if err != nil || !ok {
 		return nil, 0, fs.ErrNotExist
 	}

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kouui/local-review/internal/git"
 	"github.com/kouui/local-review/internal/workspace"
 )
 
@@ -203,7 +204,8 @@ func (r *Repo) worktreeFolder(p string) (files, dirs []string, err error) {
 // can't be read is left out, as the tree can't show it either: a link that leads out of the
 // worktree, nowhere or to a folder, or a file gone since it was listed. A file over MaxRawSize,
 // or files adding up to more than MaxZipSize, stop it part way with ErrTooLarge (what was
-// written is not a whole zip).
+// written is not a whole zip), as does git failing to read a commit's files at all. A commit's
+// files are read in one batch (git.Blobs), ended however the zip ends.
 func (r *Repo) WriteZip(d *Download, w io.Writer) error {
 	zw := zip.NewWriter(w)
 	now := time.Now()
@@ -218,10 +220,22 @@ func (r *Repo) WriteZip(d *Download, w io.Writer) error {
 			return err
 		}
 	}
+	// A commit's files are read in one batch, not with a few git processes each.
+	var blobs *git.Blobs
+	if d.Rev != Worktree {
+		var err error
+		if blobs, err = r.Git.Blobs(d.Rev); err != nil {
+			return err
+		}
+		defer blobs.Close()
+	}
 	var total int64
 	for _, q := range d.Files {
-		data, size, err := r.rawFile(q, d.Rev)
+		data, size, err := r.rawFileIn(q, d.Rev, blobs)
 		if err != nil {
+			if blobs != nil && blobs.Err() != nil {
+				return blobs.Err()
+			}
 			continue
 		}
 		if data == nil && size > MaxRawSize {
