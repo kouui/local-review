@@ -55,17 +55,24 @@ async function jumpInSnapshot(app: App, r: Ref) {
     ui.showBanner(r.outdated ? 'banner.refChanged' : 'banner.refNotInView', { loc: locText(r, t('loc.file').trim()) });
     return;
   }
-  if (!r.current_line) return;
-  // Lines are in the source: a rendered page or SVG shows its source to light them up.
-  if (snap.render && rendersOverLines(t0.path)) {
+  if (r.current_line) await showSnapshotLines(app, t0.path, r.current_line, r.current_start);
+}
+
+/**
+ * Scrolls to lines of the file the Snapshot view shows and lights them up (a chat reference's, a
+ * thread's). Lines are in the source: a rendered page or SVG shows its source first.
+ */
+export async function showSnapshotLines(app: App, path: string, line: number, start?: number | null) {
+  const { snap, ui } = app;
+  if (snap.render && rendersOverLines(path)) {
     snap.setRender(false);
     await tick();
   }
-  ui.revealLine = { file: t0.path, line: r.current_line };
-  const row = await rendered(document, `[data-testid=viewer] tr.ln[data-line="${r.current_line}"]`);
+  ui.revealLine = { file: path, line };
+  const row = await rendered(document, `[data-testid=viewer] tr.ln[data-line="${line}"]`);
   ui.revealLine = null;
   row?.scrollIntoView({ block: 'center' });
-  ui.flashRange({ file: t0.path, side: 'new', start: r.current_start || r.current_line, end: r.current_line });
+  ui.flashRange({ file: path, side: 'new', start: start || line, end: line });
 }
 
 /**

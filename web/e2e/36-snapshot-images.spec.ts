@@ -4,7 +4,8 @@
 // actual size; its pixel size and file size are shown. One the preview serves (up to 64 MB) shows
 // even when it is too big for the text view; a bigger one, or one that doesn't load, is a notice.
 // An SVG is shown rendered or as source, and its scripts never run; a chat reference to one of its
-// lines shows the source.
+// lines shows the source. Shown as an image, the threads on its lines are listed above it, each
+// with a way to its lines in the source.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -344,6 +345,89 @@ test('a chat reference to a line of a rendered SVG shows its source and lights t
     await expect(page.locator('.banner')).toHaveCount(0);
   } finally {
     await page.getByTestId('render-toggle').getByRole('button', { name: '渲染' }).click();
+  }
+});
+
+test('an SVG shown as an image shows the threads on its lines, each a way to its line in the source', async ({ page }) => {
+  const path = `${DIR}/logo.svg`;
+  const rect = SVG.split('\n').findIndex((l) => l.startsWith('<rect')) + 1;
+  const add = async (body: string, selector: object) =>
+    (await api<{ id: string }>('/api/comments', { body, target: { path, rev: 'worktree', side: null }, selector })).id;
+  const ids: string[] = [];
+  const toggle = page.getByTestId('render-toggle');
+  const threads = page.getByTestId('file-threads').getByTestId('thread');
+  const thread = (body: string) => threads.filter({ hasText: body });
+  const lit = (n: number) => page.locator(`[data-testid=viewer] tr.ln[data-line="${n}"]`);
+  const refresh = async () => {
+    await page.locator('header').getByRole('button', { name: '刷新', exact: true }).click();
+    await expect(page.getByTestId('file-changed')).toHaveCount(0);
+  };
+  try {
+    ids.push(await add('Whole SVG', { type: 'file' }));
+    ids.push(await add('Green rect', { type: 'lines', line: rect }));
+    ids.push(await add('Drop the script', { type: 'lines', start_line: 2, line: 4 }));
+    await api('/api/submit', { summary: '' });
+    await open(page);
+    await snapshotView(page);
+    await openImage(page, 'logo.svg', [120, 80]);
+    await expect(toggle.getByRole('button', { name: '渲染' })).toHaveClass(/on/);
+
+    // Shown as an image: the whole-file thread, then the line threads in the order of the file,
+    // each with its line (or range); only those on lines have a way there.
+    await expect(threads).toHaveCount(3);
+    await expect(threads.nth(0)).toContainText('Whole SVG');
+    await expect(threads.nth(1)).toContainText('Drop the script');
+    await expect(threads.nth(2)).toContainText('Green rect');
+    await expect(thread('Whole SVG').locator('.loc')).toHaveText(`${path}（整个文件）`);
+    await expect(thread('Drop the script').locator('.loc')).toHaveText(`${path}:2–4`);
+    await expect(thread('Green rect').locator('.loc')).toHaveText(`${path}:${rect}`);
+    await expect(thread('Whole SVG').locator('[data-act=goto-line]')).toHaveCount(0);
+    await expect(thread('Green rect').locator('[data-act=goto-line]')).toHaveText('在源码中查看');
+    await expect(thread('Drop the script').locator('[data-act=goto-line]')).toHaveAttribute('title', '切换到源码，定位到第 2–4 行');
+    await expect(image(page)).toBeVisible();
+
+    // A thread there is a thread as anywhere: a reply goes to it.
+    await thread('Green rect').locator('textarea').fill('Or blue?');
+    await thread('Green rect').getByRole('button', { name: '回复' }).click();
+    await expect(thread('Green rect').getByTestId('msg')).toHaveCount(2);
+    await expect(thread('Green rect').getByTestId('msg').nth(1)).toContainText('Or blue?');
+
+    // Going to its line shows the source and lights the line up, as a chat reference does; the
+    // thread is under its line there, and the whole-file one still above.
+    await thread('Green rect').locator('[data-act=goto-line]').click();
+    await expect(lit(rect)).toHaveClass(/\bsel\b/, { timeout: 3000 });
+    await expect(toggle.getByRole('button', { name: '源码' })).toHaveClass(/on/);
+    await expect(image(page)).toHaveCount(0);
+    await expect(page.locator(`[data-testid=viewer] tr.ln[data-line="${rect}"] + tr.thread-row`)).toContainText('Green rect');
+    await expect(threads).toHaveCount(1);
+    await expect(threads).toContainText('Whole SVG');
+    await expect(page.locator('.banner')).toHaveCount(0);
+
+    // Lines added above: each thread is at its line as it is now, and goes there (a range lights
+    // up whole).
+    await toggle.getByRole('button', { name: '渲染' }).click();
+    writeFileSync(at('logo.svg'), SVG.replace('\n', '\n<!-- added -->\n'));
+    await refresh();
+    await expect(thread('Green rect').locator('.loc')).toHaveText(`${path}:${rect + 1}`);
+    await expect(thread('Drop the script').locator('.loc')).toHaveText(`${path}:3–5`);
+    await thread('Drop the script').locator('[data-act=goto-line]').click();
+    for (const n of [3, 4, 5]) await expect(lit(n)).toHaveClass(/\bsel\b/, { timeout: 3000 });
+    await expect(lit(2)).not.toHaveClass(/\bsel\b/);
+
+    // Its line changed: outdated, shown above the file (as in the source) with no way to a line.
+    await toggle.getByRole('button', { name: '渲染' }).click();
+    writeFileSync(at('logo.svg'), SVG.replace('fill="green"', 'fill="blue"'));
+    await refresh();
+    await expect(thread('Green rect').locator('.badge.outdated')).toBeVisible();
+    await expect(thread('Green rect').locator('[data-act=goto-line]')).toHaveCount(0);
+    await expect(thread('Drop the script').locator('[data-act=goto-line]')).toHaveCount(1);
+    await toggle.getByRole('button', { name: '源码' }).click();
+    await expect(thread('Green rect').locator('.badge.outdated')).toBeVisible();
+    await expect(threads).toHaveCount(2);
+  } finally {
+    writeFileSync(at('logo.svg'), SVG);
+    await dropComments(ids);
+    if (await toggle.count()) await toggle.getByRole('button', { name: '渲染' }).click();
   }
 });
 

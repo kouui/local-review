@@ -134,6 +134,8 @@ export const en: Dict = {
   'loc.file': ' (file)',
   'loc.originally': ['originally line {lines}', 'originally lines {lines}'],
   'thread.lines': 'Lines {lines}',
+  'thread.showInSource': 'Show in source',
+  'thread.showInSourceTitle': ['Switch to the source and go to line {lines}', 'Switch to the source and go to lines {lines}'],
   'thread.fold': 'Fold',
   'thread.unfold': 'Unfold',
   'thread.edit': 'Edit',
