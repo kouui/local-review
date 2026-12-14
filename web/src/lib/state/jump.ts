@@ -1,6 +1,6 @@
 import { tick } from 'svelte';
 import { t } from '../i18n/index.svelte';
-import { isHTML, locText } from '../location';
+import { locText, rendersOverLines } from '../location';
 import { sideFor } from '../placement';
 import type { Ref } from '../types';
 import type { App } from './app.svelte';
@@ -56,8 +56,8 @@ async function jumpInSnapshot(app: App, r: Ref) {
     return;
   }
   if (!r.current_line) return;
-  // Lines are in the source: a rendered page shows its source to light them up.
-  if (snap.render && isHTML(t0.path)) {
+  // Lines are in the source: a rendered page or SVG shows its source to light them up.
+  if (snap.render && rendersOverLines(t0.path)) {
     snap.setRender(false);
     await tick();
   }

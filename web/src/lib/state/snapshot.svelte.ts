@@ -52,7 +52,7 @@ export class SnapshotStore {
   revs = $state.raw<Revs | null>(null);
   /** The comments about the file shown, placed in the content shown (same hash). */
   anchors = $state.raw<Anchors | null>(null);
-  /** HTML files are shown rendered (the preview) rather than as source. */
+  /** HTML files (the preview) and SVGs are shown rendered rather than as source. */
   render = $state(true);
   /** The preview runs the page's own scripts. */
   pageJS = $state(true);

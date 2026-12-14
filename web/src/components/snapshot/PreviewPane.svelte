@@ -7,10 +7,10 @@
   // The cards' column can be folded away, leaving the page the whole width (see `shown`).
   import { tick, untrack } from 'svelte';
   import { t } from '../../lib/i18n/index.svelte';
-  import { basePath } from '../../lib/api';
+  import { previewFile, previewRoot } from '../../lib/previewUrl';
   import { useApp } from '../../lib/state/app.svelte';
   import type { CommentForm as Form } from '../../lib/state/ui.svelte';
-  import { WORKTREE, type AnchorAt, type Comment, type FileContent, type Place } from '../../lib/types';
+  import type { AnchorAt, Comment, FileContent, Place } from '../../lib/types';
   import type { FromPage, Mark, Pick, PickMode, ToPage } from '../../preview/protocol';
   import Thread from '../comments/Thread.svelte';
   import CommentForm from '../comments/CommentForm.svelte';
@@ -32,14 +32,11 @@
 
   const path = $derived(content.path);
   const readOnly = $derived(!!snap.rev);
-  const worktree = basePath(location.pathname).replace(/^\/w\//, '');
-  /** Where the file's directory is served: relative paths in the page stay under it. */
   /** Pages with their scripts and without are served on different origins (see internal/preview). */
   const origin = $derived(snap.pageJS ? meta.preview : meta.preview_nojs);
-  /** The working tree is served with the files git ignores only while they are shown. */
-  const rev = $derived(snap.previewRev === WORKTREE && snap.showIgnored && meta.preview_ignored ? meta.preview_ignored : snap.previewRev);
-  const root = $derived(rev && origin ? `${origin}/${worktree}/${rev}/${snap.pageJS ? 'js' : 'nojs'}/` : '');
-  const src = $derived(root && root + path.split('/').map(encodeURIComponent).join('/'));
+  /** Where the revision's files are served: relative paths in the page stay under it. */
+  const root = $derived(previewRoot(meta, snap.previewRev, snap.pageJS, snap.showIgnored));
+  const src = $derived(previewFile(root, path));
 
   const marks = $derived(items.flatMap(({ c, at }, k): Mark[] => {
     const m = { id: c.id, n: k + 1, label: t('preview.badge', { n: k + 1 }), draft: c.status === 'draft' };

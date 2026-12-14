@@ -25,6 +25,19 @@ export function isHTML(path: string | null | undefined): boolean {
   return !!path && /\.html?$/i.test(path);
 }
 
+/** Whether a file is an SVG: an image that is text too, shown rendered or as source. */
+export function isSVG(path: string | null | undefined): boolean {
+  return !!path && /\.svg$/i.test(path);
+}
+
+/**
+ * Whether the Snapshot view can show a file rendered (snap.render), where its lines aren't: an
+ * HTML page or an SVG. Its source shows them.
+ */
+export function rendersOverLines(path: string | null | undefined): boolean {
+  return isHTML(path) || isSVG(path);
+}
+
 /** A location on a commit (or the old side of a diff), which never moves. */
 export function pinned(l: Location): boolean {
   return !!l.target && l.target.rev !== WORKTREE;
