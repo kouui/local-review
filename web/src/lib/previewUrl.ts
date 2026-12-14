@@ -1,6 +1,6 @@
 // URLs of the preview server (internal/preview), which serves the files of the worktrees raw:
 // /<worktree id>/<rev>/<js|nojs>/<path>, on an origin of its own for each mode. The HTML preview
-// frames pages from it.
+// frames pages from it; the Snapshot view's image viewer loads images from it.
 import { basePath } from './api';
 import { WORKTREE, type Meta } from './types';
 
@@ -25,4 +25,12 @@ export function previewRoot(meta: Pick<Meta, 'preview' | 'preview_nojs' | 'previ
 /** A file's URL under a root of previewRoot ("" without one), each segment of its path encoded. */
 export function previewFile(root: string, path: string): string {
   return root && root + path.split('/').map(encodeURIComponent).join('/');
+}
+
+/** The largest file the preview serves (review.MaxRawSize). */
+export const MAX_RAW_SIZE = 64 << 20;
+
+/** Whether the Snapshot view shows a file as an image: by its extension, in any case. */
+export function isImage(path: string | null | undefined): boolean {
+  return !!path && /\.(png|jpe?g|gif|webp|avif|ico|bmp|svg)$/i.test(path);
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { previewFile, previewRoot, worktreeId } from '../src/lib/previewUrl';
+import { isImage, previewFile, previewRoot, worktreeId } from '../src/lib/previewUrl';
 import { WORKTREE } from '../src/lib/types';
 
 const meta = { preview: 'http://127.0.0.1:7401', preview_nojs: 'http://127.0.0.1:7402', preview_ignored: 'worktree+k3y' };
@@ -29,5 +29,14 @@ describe('preview URLs', () => {
 
   it('encode each segment of a path', () => {
     expect(previewFile('http://o/wt/worktree/nojs/', 'img/a b#?.png')).toBe('http://o/wt/worktree/nojs/img/a%20b%23%3F.png');
+  });
+});
+
+describe('isImage', () => {
+  it('goes by the extension, in any case', () => {
+    for (const p of ['a.png', 'b/c.JPG', 'd.jpeg', 'e.Gif', 'f.webp', 'g.avif', 'h.ico', 'i.BMP', 'j.svg', 'k.SVG'])
+      expect(isImage(p), p).toBe(true);
+    for (const p of ['logo.bin', 'a.png.txt', 'png', 'a.svgz', 'a.tiff', '', null, undefined])
+      expect(isImage(p), String(p)).toBe(false);
   });
 });

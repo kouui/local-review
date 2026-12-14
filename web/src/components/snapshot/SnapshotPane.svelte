@@ -2,11 +2,13 @@
   // Snapshot mode: one file of the working tree or of a revision, with its review threads. Lines
   // and ranges of a text file take comments like the diff; any file (binary too) takes a comment
   // on the whole file. An HTML file is shown rendered (PreviewPane), where elements and text take
-  // comments, or as source, where an element's comment sits under the lines of its element.
+  // comments, or as source, where an element's comment sits under the lines of its element. An
+  // image is shown as one (ImageView), an SVG as an image or as source, as an HTML file is.
   // Threads come from /api/anchors, placed in the very content shown.
   import { untrack } from 'svelte';
   import { t } from '../../lib/i18n/index.svelte';
   import { isHTML, revTag } from '../../lib/location';
+  import { isImage, MAX_RAW_SIZE, previewFile, previewRoot } from '../../lib/previewUrl';
   import { splitText } from '../../lib/text';
   import { useApp } from '../../lib/state/app.svelte';
   import type { AnchorAt, Comment } from '../../lib/types';
@@ -14,6 +16,7 @@
   import Editor from './Editor.svelte';
   import ConflictDialog from './ConflictDialog.svelte';
   import PreviewPane from './PreviewPane.svelte';
+  import ImageView from './ImageView.svelte';
   import PathText from '../common/PathText.svelte';
   import Thread from '../comments/Thread.svelte';
   import CommentForm from '../comments/CommentForm.svelte';
@@ -32,6 +35,17 @@
   // An HTML file with text to render.
   const page = $derived(!!content && isHTML(content.path) && content.text !== null && !!meta.preview);
   const rendered = $derived(page && snap.render);
+  /** An image, loaded from the preview server without scripts (a file too big for it is a notice). */
+  const image = $derived(!!content && isImage(content.path) && !!meta.preview_nojs);
+  /** An SVG, which is text too: shown as an image or as source. */
+  const svg = $derived(image && /\.svg$/i.test(content?.path ?? '') && !!content?.text);
+  const asImage = $derived(image && (!svg || snap.render));
+  /** The image's URL: another for each content read, so that an image changed on disk is loaded again. */
+  const imageSrc = $derived.by(() => {
+    if (!asImage || !content) return '';
+    const url = previewFile(previewRoot(meta, snap.previewRev, false, snap.showIgnored), content.path);
+    return url && `${url}?v=${encodeURIComponent(content.hash || `size:${content.size}`)}`;
+  });
   /** The editor, when the file shown is the one in it (the working tree only). */
   const editing = $derived(snap.writable && snap.editing && snap.editing.path === snap.selected ? snap.editing : null);
   /** Why the file shown can't be edited, in the working tree. */
@@ -129,10 +143,12 @@
       {#if !snap.rev && snap.isIgnored(snap.selected)}<span class="tag ignored" data-testid="ignored-tag">{t('snapshot.ignored')}</span>{/if}
       {#if content}<span class="hint">{size(content.size)}</span>{/if}
       {#if snap.rev && snap.commentRev}<span class="hint" data-content>{revTag(snap.commentRev)}</span>{/if}
-      {#if page}
+      {#if page || svg}
         <span class="seg" data-testid="render-toggle">
-          <button class:on={snap.render} onclick={() => snap.setRender(true)} title={t('snapshot.renderTitle')}>{t('snapshot.render')}</button>
-          <button class:on={!snap.render} onclick={() => snap.setRender(false)} title={t('snapshot.sourceTitle')}>{t('snapshot.source')}</button>
+          <button class:on={snap.render} onclick={() => snap.setRender(true)}
+                  title={page ? t('snapshot.renderTitle') : t('snapshot.renderImageTitle')}>{t('snapshot.render')}</button>
+          <button class:on={!snap.render} onclick={() => snap.setRender(false)}
+                  title={page ? t('snapshot.sourceTitle') : t('snapshot.sourceImageTitle')}>{t('snapshot.source')}</button>
         </span>
       {/if}
       {#if editing}
@@ -170,12 +186,21 @@
       <div class="note"><span class="err" data-content>{snap.fileError}</span></div>
     {:else if !content}
       <div class="note">{t('loading')}</div>
+    {:else if content.text === ''}
+      <div class="note" data-testid="snap-notice">{t('snapshot.emptyFile')}</div>
+    {:else if asImage}
+      <!-- Before the notices for big and binary files: the preview serves images up to MAX_RAW_SIZE. -->
+      {#if content.size > MAX_RAW_SIZE}
+        <div class="note" data-testid="snap-notice">{t('snapshot.tooLarge', { size: size(content.size), max: size(MAX_RAW_SIZE) })}</div>
+      {:else if imageSrc}
+        {#key imageSrc}<ImageView src={imageSrc} path={content.path} />{/key}
+      {:else}
+        <div class="note">{t('loading')}</div>
+      {/if}
     {:else if content.too_large}
       <div class="note" data-testid="snap-notice">{t('snapshot.tooLarge', { size: size(content.size), max: size(2 << 20) })}</div>
     {:else if content.binary}
       <div class="note" data-testid="snap-notice">{t('snapshot.binary')}</div>
-    {:else if content.text === ''}
-      <div class="note" data-testid="snap-notice">{t('snapshot.emptyFile')}</div>
     {:else if rendered}
       <PreviewPane {content} items={placed.all} forms={forms.filter((f) => f.slot === 'file' || f.slot === 'preview')} />
     {:else}

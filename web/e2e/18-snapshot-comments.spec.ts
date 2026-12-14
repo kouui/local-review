@@ -153,7 +153,9 @@ test('a whole-file comment on a PNG goes through the whole review', async ({ pag
   try {
     await open(page);
     await snapshot(page, PNG);
-    await expect(page.getByTestId('snap-notice')).toHaveText('二进制文件，无法显示。');
+    // Shown as the image it is, with its threads above it.
+    await expect.poll(() => page.getByTestId('snap-image').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1);
+    await expect(page.getByTestId('snap-notice')).toHaveCount(0);
     await page.getByTestId('snap-file').locator('[data-act=file-comment]').click();
     const form = page.getByTestId('snap-file').getByTestId('comment-form');
     await expect(form.getByTestId('form-where')).toHaveText('整个文件');
@@ -163,6 +165,7 @@ test('a whole-file comment on a PNG goes through the whole review', async ({ pag
     await expect(thread).toHaveAttribute('data-status', 'draft');
     await expect(thread.locator('.loc')).toHaveText(`${PNG}（整个文件）`);
     ids.push(await idOf(thread));
+    await expect(page.getByTestId('snap-image')).toBeVisible();
 
     await submitAll(page);
     await expect(thread).toHaveAttribute('data-status', 'open');
