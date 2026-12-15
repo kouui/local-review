@@ -6,7 +6,6 @@ import (
 	"math/rand"
 	"os"
 	"reflect"
-	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -61,18 +60,24 @@ func pageDump(p *page) string {
 		}
 		b.WriteString(r.String())
 	}
-	// The marks of a parse are random; a page whose parts the parser reads otherwise than the
-	// tokenizer (as in an SVG's <![CDATA[ ]]>) shows them as text.
-	return markRe.ReplaceAllString(b.String(), "data-local-review-MARK")
+	return b.String()
 }
 
-var markRe = regexp.MustCompile(`data-local-review-[0-9a-f]{0,16}`)
-
 // sameParse checks that parsing src with quoted values of at least min bytes cut finds what
-// parsing it in full does.
+// parsing it in full does, with no mark of either parse in it. The page may have what looks like
+// a mark (a fuzzed one, say): each parse's marks are its own, at random, so a mark of one parse
+// in what it finds isn't in what the other finds, and a mark in both is the page's.
 func sameParse(t *testing.T, name, src string, min int) {
 	t.Helper()
 	want, got := pageDump(parseLong(src, 0)), pageDump(parseLong(src, min))
+	for _, d := range [][2]string{{want, got}, {got, want}} {
+		for _, m := range markRe.FindAllString(d[0], -1) {
+			if !strings.Contains(d[1], m) {
+				t.Errorf("%s (values from %d bytes cut): a mark %s is in the parse:\n%.2000q", name, min, m, d[0])
+				break
+			}
+		}
+	}
 	if got != want {
 		i := 0
 		for i < len(got) && i < len(want) && got[i] == want[i] {
@@ -122,21 +127,34 @@ func longPages() map[string]string {
 		"html and body twice": `<html lang="` + long + `"><body class="` + long + `"><p>x</p><html data-a="` + long + `">` +
 			`<body data-b="` + img + `" id="b"><p>y</p></body></html>`,
 		"values in values": `<p title='&amp; x="` + long + `"'>t</p><p title="&quot; y='` + img + `'">u</p><p title="a'b" c='` + img + `'>v</p>`,
-		"template":         `<template><img src="` + img + `"><p>t</p></template><p>u</p>`,
-		"plaintext":        `<p>a</p><plaintext><img src="` + img + `">`,
-		"ends in a tag":    `<p>x</p><img src="` + img + `"`,
-		"ends in a value":  `<p>x</p><img src="` + img,
-		"select":           `<select><option>a<textarea x="` + long + `"></textarea><img src="` + img + `"></select>`,
-		"non-ascii":        "<p>日本語のテキスト</p><img alt=\"画像" + strings.Repeat("あ", 500) + "\" src=\"" + img + "\"><p>✓ done</p>",
-		"crlf":             strings.ReplaceAll(pageOfImages(20_000, 2000), "\n", "\r\n"),
+		"compared values": `<table><input type="hidden">0</table><input type='HIDDEN'><math><annotation-xml encoding="text/html">` +
+			`<p>x</p></annotation-xml><annotation-xml encoding="Application/XHTML+XML"><p>y</p></annotation-xml></math>`,
+		"template":        `<template><img src="` + img + `"><p>t</p></template><p>u</p>`,
+		"plaintext":       `<p>a</p><plaintext><img src="` + img + `">`,
+		"ends in a tag":   `<p>x</p><img src="` + img + `"`,
+		"ends in a value": `<p>x</p><img src="` + img,
+		"select":          `<select><option>a<textarea x="` + long + `"></textarea><img src="` + img + `"></select>`,
+		"non-ascii":       "<p>日本語のテキスト</p><img alt=\"画像" + strings.Repeat("あ", 500) + "\" src=\"" + img + "\"><p>✓ done</p>",
+		"crlf":            strings.ReplaceAll(pageOfImages(20_000, 2000), "\n", "\r\n"),
 	}
 }
+
+// authorMarks is a page with what looks like a parse's marks (see newMarker) in its own text,
+// attributes and ids, which a parse finds as they are.
+const authorMarks = `<p title="data-local-review-deadbeefdeadbeef">x</p><p>see data-local-review-0123456789abcdef here</p>` +
+	`<p class="data-local-review-0123456789abcdef k" id="data-local-review-fedcba9876543210">y</p>` +
+	`<p DATA-LOCAL-REVIEW-ABCDEF0123456789="1" data-local-review-abcdef0123456789.1.>z</p><!--data-local-review-deadbeefdeadbeef.0.-->` +
+	`<svg><text><![CDATA[data-local-review-deadbeefdeadbeef.2.]]></text></svg><img alt="&#100;ata-local-review-deadbeefdeadbeef">`
 
 // Parsing with long values cut finds exactly what parsing in full does, wherever values are,
 // cut from 1 byte up (most values in the test pages then) and from the length pages use.
 func TestCutValuesParseTheSame(t *testing.T) {
 	pages := longPages()
+	for name, src := range foreignPages() {
+		pages[name] = src
+	}
 	pages["site"] = site
+	pages["author marks"] = authorMarks
 	for _, f := range []string{"../../web/index.html", "../../web/dist/index.html"} {
 		data, err := os.ReadFile(f)
 		if err != nil {
@@ -171,7 +189,7 @@ func TestLongValuesAreCut(t *testing.T) {
 		if len(cuts) == 0 {
 			t.Errorf("%s: no long value", name)
 		}
-		if _, bad := parseCut(src, cuts); bad != nil {
+		if _, bad, _ := parseCut(src, cuts, nil); bad != nil {
 			t.Errorf("%s: %d of %d values not cut", name, len(bad), len(cuts))
 		}
 	}
@@ -209,7 +227,11 @@ func FuzzCutValues(f *testing.F) {
 	for _, src := range longPages() {
 		f.Add(src[:min(len(src), 5000)])
 	}
+	for _, src := range foreignPages() {
+		f.Add(src[:min(len(src), 5000)])
+	}
 	f.Add(site)
+	f.Add(authorMarks)
 	f.Fuzz(func(t *testing.T, src string) {
 		for _, min := range []int{1, 3} {
 			sameParse(t, "fuzzed", src, min)
