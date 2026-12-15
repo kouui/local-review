@@ -3,7 +3,7 @@ import { kindOf, sortByKind, sumLines } from '../src/lib/kinds';
 import { linesLabel } from '../src/lib/labels';
 import { placeComments, sideFor, visibleOn } from '../src/lib/placement';
 import { lastAnswer, reconcile, unreadAnswers } from '../src/lib/state/review.svelte';
-import { movedPath, parentOf } from '../src/lib/state/snapshot.svelte';
+import { diskHash, movedPath, parentOf } from '../src/lib/state/snapshot.svelte';
 import { splitText } from '../src/lib/text';
 import { allDirs, dirsOf, fileTree, isDir } from '../src/lib/tree';
 import type { ChatMessage, Comment, FileDiff, Selector, Side } from '../src/lib/types';
@@ -56,6 +56,17 @@ describe('file operation paths', () => {
     expect(movedPath('a/bc.txt', 'a/b', 'x')).toBe('a/bc.txt');
     expect(parentOf('a/b/c.txt')).toBe('a/b');
     expect(parentOf('top.txt')).toBe('');
+  });
+});
+
+// A file shown is compared with what /api/version says is on disk (review.FileVersion): by its hash
+// whenever it was read, an HTML page over 2 MB too, and by its size only when it was too large to.
+describe('a file on disk', () => {
+  it('is known by its hash, or by its size when too large to read', () => {
+    const fc = { path: 'p.html', rev: '', binary: false, text: null, editable: false };
+    expect(diskHash({ ...fc, size: 5 << 20, too_large: true, hash: 'abc' })).toBe('abc');
+    expect(diskHash({ ...fc, size: 65 << 20, too_large: true, hash: '' })).toBe('size:68157440');
+    expect(diskHash({ ...fc, size: 3, too_large: false, hash: 'def' })).toBe('def');
   });
 });
 
