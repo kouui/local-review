@@ -185,8 +185,13 @@ func parseCut(src string, cuts []span) (*page, map[int]bool) {
 	short := src
 	at := make([]int, len(cuts))
 	if len(cuts) > 0 {
+		// Its length, not src's: the cut values may be nearly all of src.
+		n := len(src)
+		for k, c := range cuts {
+			n += len(placeholder(marker, k)) - (c.to - c.from)
+		}
 		var b strings.Builder
-		b.Grow(len(src))
+		b.Grow(n)
 		prev := 0
 		for k, c := range cuts {
 			b.WriteString(src[prev:c.from])

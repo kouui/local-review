@@ -7,6 +7,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -288,5 +289,26 @@ func BenchmarkParseInlineImages(b *testing.B) {
 				}
 			})
 		}
+	}
+}
+
+// Parsing a page of images inline takes memory for its tags and text, not for its images: the
+// shortened source the parse reads isn't sized by the page.
+func TestCutParseMemory(t *testing.T) {
+	if testing.Short() {
+		t.Skip("parses a 40 MB page")
+	}
+	src := pageOfImages(40<<20, 1<<20)
+	if _, err := ElementAt(src, "body > section:nth-of-type(2) > p"); err != nil { // warm up
+		t.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	if _, err := ElementAt(src, "body > section:nth-of-type(2) > p"); err != nil {
+		t.Fatal(err)
+	}
+	runtime.ReadMemStats(&after)
+	if n := after.TotalAlloc - before.TotalAlloc; n > uint64(len(src)/10) {
+		t.Errorf("parsing a page of %d bytes allocated %d bytes", len(src), n)
 	}
 }
