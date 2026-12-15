@@ -5,6 +5,7 @@ package anchor
 // browser shows it (so text selected on the rendered page can be found in the source).
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -97,8 +98,15 @@ func parsePage(src string) *page { return parseLong(src, longValue) }
 // element's attributes, which our marks, different on each tag, always tell apart.)
 func parseLong(src string, min int) *page {
 	cuts := longValues(src, min)
-	for try := 1; ; try++ {
-		p, bad := parseCut(src, cuts)
+	var readings map[int]reading
+	for try, again := 1, 0; ; {
+		p, bad, read := parseCut(src, cuts, readings)
+		if read != nil && again < maxAgain {
+			// The parser read parts of the page otherwise (see parseCut): read them as it did,
+			// before judging the values, which it may have read otherwise for that.
+			readings, again = read, again+1
+			continue
+		}
 		if bad == nil {
 			return p
 		}
@@ -109,6 +117,7 @@ func parseLong(src string, min int) *page {
 			}
 		}
 		cuts = kept
+		try++
 	}
 }
 
@@ -171,10 +180,60 @@ func cutIndex(v, marker string, n int) int {
 	return -1
 }
 
+// maxAgain is how many times at most a page is parsed again to read it as the parser does (see
+// parseCut). Each parse reads at least one more part of it so, and most pages need none.
+const maxAgain = 8
+
+// A reading is how the parser reads a <![CDATA[ section, or what follows a raw text tag.
+type reading uint8
+
+const (
+	// As a tokenizer does on its own: a section as a bogus comment, raw text after a tag.
+	asTokenizer reading = iota
+	// As in an SVG or MathML element: a section as text, tags and text after a tag.
+	asForeign
+	// Tags and text after a tag the parser ignored (in a <select>): they are shown as what is in it.
+	asIgnored
+)
+
+// guessed are the elements whose start and end tags tell, while parsing, how the parser will
+// likely read a section or a raw text tag, before a parse tells (see parseCut): SVG and MathML
+// elements, the elements in them that have HTML in them, and <select>.
+var guessed = map[string]bool{"svg": true, "math": true, "select": true, "foreignobject": true, "desc": true, "title": true,
+	"mi": true, "mo": true, "mn": true, "ms": true, "mtext": true, "annotation-xml": true}
+
+// strays are the probes and marks of a parse (see parseCut) in a text. In an attribute value, a
+// mark may end where the value does: <a title="<b data-...="1">"> is read as
+// <a title="<b data-...=" 1"="">.
+var strays = regexp.MustCompile(`<!--data-local-review-[0-9a-f]{16}\.(\d+)\.-->|data-local-review-[0-9a-f]{16}\.(\d+)\.| data-local-review-[0-9a-f]{16}=(?:"\d+")?`)
+
+// rawText are the elements whose start tag a tokenizer reads raw text after: text up to their end
+// tag (to the end of the page for plaintext), with no tags or comments in it.
+var rawText = map[string]bool{"iframe": true, "noembed": true, "noframes": true, "noscript": true, "plaintext": true,
+	"script": true, "style": true, "textarea": true, "title": true, "xmp": true}
+
 // parseCut parses src with the values cuts (spans of src, in order) read as placeholders. It
 // returns the page; or, when some of them aren't read as the quoted attribute values they seemed
 // to be, which of them (and no page).
-func parseCut(src string, cuts []span) (*page, map[int]bool) {
+//
+// The parser's tokenizer reads the page as ours does, but for what the parser tells it from the
+// tree it builds: in an SVG or MathML element, a <![CDATA[ ]]> section is text (elsewhere it is
+// a bogus comment, up to the first >); and what follows the start tag of a raw text element
+// (<style>, <title>, <script> and the like) is not raw text but tags and text when the element is
+// in one, or when a <select> ignores the tag. Read otherwise, our marks could end up in a text or
+// an attribute value, and what follows would not be the elements and the text of the page.
+// readings has how the parser reads those sections and tags, by where they start in src (a guess
+// from the elements around one where it has none); ours reads them so too.
+//
+// It also finds out how the parser read each one. read has that, as readings has it, when it is
+// not what was read (else read is nil, and the page is read as the parser reads it). An element
+// made of a raw text tag tells it by its namespace. Else a probe does: a comment after the tag
+// (after the whitespace after it: the parser drops a <textarea>'s first newline, and keeps only
+// the whitespace of some text) is a comment or raw text, which the parser may drop; text after
+// <![CDATA[ is text or a bogus comment. The probes are taken out of what the parser built. Up to
+// the first part readings has wrong, the page is read as the parser reads it, so read has that
+// part right, and with read the page is read so further: a few parses read all of it so.
+func parseCut(src string, cuts []span, readings map[int]reading) (*page, map[int]bool, map[int]reading) {
 	p := &page{src: src, at: map[*html.Node]span{}, ids: map[string]int{}, fps: map[*html.Node]string{}}
 	var toks []token
 	var marked strings.Builder
@@ -202,12 +261,49 @@ func parseCut(src string, cuts []span) (*page, map[int]bool) {
 		b.WriteString(src[prev:])
 		short = b.String()
 	}
+	// The sections and raw text tags, in order: where each is in src, its tag (-1 for a section),
+	// how it is read, and whether it is still read so when the parse doesn't tell how the parser
+	// read it (when not, the parser read raw text).
+	type choice struct {
+		from, tok int
+		as        reading
+		keep      bool
+	}
+	var choices []choice
+	// The guessed elements open (in an SVG or MathML element, or not), for a guess.
+	var open []string
+	guess := func(from int, cdata bool) reading {
+		if r, ok := readings[from]; ok {
+			return r
+		}
+		top := ""
+		if len(open) > 0 {
+			top = open[len(open)-1]
+		}
+		switch {
+		case top == "svg" || top == "math" || cdata && top != "select" && top != "":
+			return asForeign
+		case top == "select" && !cdata:
+			return asIgnored
+		}
+		return asTokenizer
+	}
+	choiceOf := map[int]int{} // the choice of a tag
+	probe := func(c int) string { return marker + "." + strconv.Itoa(c) + "." }
 	bad := map[int]bool{}
 	z := html.NewTokenizer(strings.NewReader(short))
 	off, shortOff, next := 0, 0, 0 // where the token starts in src and in short; the first cut after it
 	inUnshown, inTemplate := false, 0
+	rawNext, probeNext := false, -1 // the tokenizer reads raw text next; the choice probed before the next token
 	for {
+		cdata := -1
+		if !rawNext && strings.HasPrefix(short[shortOff:], "<![CDATA[") {
+			cdata = len(choices)
+			choices = append(choices, choice{off, -1, guess(off, true), true})
+		}
+		z.AllowCDATA(cdata >= 0 && choices[cdata].as == asForeign)
 		tt := z.Next()
+		rawNext = false
 		if tt == html.ErrorToken {
 			break
 		}
@@ -219,12 +315,41 @@ func parseCut(src string, cuts []span) (*page, map[int]bool) {
 			off += cuts[next].to - cuts[next].from - len(placeholder(marker, next))
 		}
 		off += len(raw)
+		written := 0 // what of raw is in marked
+		if probeNext >= 0 {
+			if tt == html.TextToken {
+				written = len(raw) - len(bytes.TrimLeft(raw, " \t\n\r\f"))
+				marked.Write(raw[:written])
+			}
+			fmt.Fprintf(&marked, "<!--%s-->", probe(probeNext))
+			choices[probeNext].keep = false
+			probeNext = -1
+		}
 		switch tt {
 		case html.StartTagToken, html.SelfClosingTagToken:
 			name, _ := z.TagName()
 			n := string(name)
-			// Mark the tag right after its name: <div class=x> becomes <div data-...="7" class=x>.
 			k := len(toks)
+			as := asTokenizer
+			if rawText[n] {
+				choiceOf[k] = len(choices)
+				if n != "script" {
+					// The parser reads a <script> as in <head> where it ignores the others.
+					probeNext = len(choices)
+				}
+				as = guess(from, false)
+				choices = append(choices, choice{from, k, as, n != "script"})
+				if as == asTokenizer {
+					rawNext = true
+				} else {
+					z.NextIsNotRawText()
+				}
+			}
+			if top := len(open) - 1; guessed[n] && tt == html.StartTagToken && !rawNext &&
+				(n == "svg" || n == "math" || n == "select" || top >= 0 && (open[top] == "svg" || open[top] == "math")) {
+				open = append(open, n)
+			}
+			// Mark the tag right after its name: <div class=x> becomes <div data-...="7" class=x>.
 			toks = append(toks, token{start: tt == html.StartTagToken && !voids[n], selfClosed: tt == html.SelfClosingTagToken,
 				name: n, from: from, to: off})
 			marked.Write(raw[:1+len(name)])
@@ -232,7 +357,7 @@ func parseCut(src string, cuts []span) (*page, map[int]bool) {
 			marked.Write(raw[1+len(name):])
 			if n == "template" && tt == html.StartTagToken {
 				inTemplate++
-			} else if unshown[n] && tt == html.StartTagToken {
+			} else if unshown[n] && tt == html.StartTagToken && as != asIgnored {
 				inUnshown = true
 			}
 			if next > first {
@@ -257,36 +382,107 @@ func parseCut(src string, cuts []span) (*page, map[int]bool) {
 			name, _ := z.TagName()
 			n := string(name)
 			toks = append(toks, token{end: true, name: n, from: from, to: off})
+			for i := len(open) - 1; guessed[n] && i >= 0; i-- {
+				if open[i] == n {
+					open = open[:i]
+					break
+				}
+			}
 			if n == "template" && inTemplate > 0 {
 				inTemplate--
 			}
 			inUnshown = false
 		case html.TextToken:
 			if !inUnshown && inTemplate == 0 {
-				p.addText(&text, raw, from)
+				if cdata >= 0 {
+					// A CDATA section's text: what is between <![CDATA[ and ]]>.
+					s := raw[len("<![CDATA["):]
+					if bytes.HasSuffix(s, []byte("]]>")) {
+						s = s[:len(s)-len("]]>")]
+					}
+					p.addText(&text, s, from+len("<![CDATA["))
+				} else {
+					p.addText(&text, raw, from)
+				}
 			}
 		}
 		// A cut anywhere else (in text, a comment, an end tag) was no attribute value.
 		for c := first; c < next; c++ {
 			bad[c] = true
 		}
-		marked.Write(raw)
+		if cdata >= 0 {
+			marked.Write(raw[:len("<![CDATA[")])
+			marked.WriteString(probe(cdata))
+			written = len("<![CDATA[")
+		}
+		marked.Write(raw[written:])
 	}
 	// Nor was one after the last token (in a tag the file ends in).
 	for c := next; c < len(cuts); c++ {
 		bad[c] = true
 	}
 	if len(bad) > 0 {
-		return nil, bad
+		return nil, bad, nil
 	}
 	p.text = text.String()
 
 	root, err := html.Parse(strings.NewReader(marked.String()))
 	if err != nil {
-		return p, nil
+		return p, nil, nil
+	}
+	// How the parser read each choice: by the element it made of a raw text tag, else by its
+	// probe. A <script> it made no element of (it never ignores one as it does the others), or a
+	// probe it dropped, was followed by raw text; a tag the page ends after (with no probe), or a
+	// section whose probe isn't found, is as it was read.
+	made := map[int]bool{}
+	read := make([]reading, len(choices))
+	for c, ch := range choices {
+		if ch.keep {
+			read[c] = ch.as
+		}
+	}
+	// clean takes the probes out of s, a text's (in a text node, an attribute value or a comment),
+	// and our marks, which are in a text only where the parser read a tag otherwise than we did.
+	// note is told of each probe.
+	clean := func(s string, note func(c int)) string {
+		if !strings.Contains(s, marker) {
+			return s
+		}
+		var b strings.Builder
+		prev := 0
+		for _, m := range strays.FindAllStringSubmatchIndex(s, -1) {
+			if !strings.Contains(s[m[0]:m[1]], marker) {
+				continue // another parse's, which the page has
+			}
+			b.WriteString(s[prev:m[0]])
+			prev = m[1]
+			for g := 2; g <= 4; g += 2 {
+				if c, err := strconv.Atoi(s[max(m[g], 0):max(m[g+1], 0)]); err == nil && c < len(choices) && note != nil {
+					note(c)
+				}
+			}
+		}
+		b.WriteString(s[prev:])
+		return b.String()
+	}
+	// A probe in a text was read as text; in a comment, as a comment: the section as a bogus
+	// comment, what follows the tag as tags and text.
+	inText := func(c int) {
+		if choices[c].tok < 0 {
+			read[c] = asForeign
+		} else if !made[c] {
+			read[c] = asTokenizer
+		}
+	}
+	inComment := func(c int) {
+		if choices[c].tok < 0 {
+			read[c] = asTokenizer
+		} else if !made[c] {
+			read[c] = asIgnored
+		}
 	}
 	// Each cut must be an element's attribute value for the parser too (its tokenizer may read
-	// a part of the page as text where ours reads tags, as in an SVG's <![CDATA[ ]]>).
+	// a part of the page as text where ours reads tags).
 	restored := make([]bool, len(cuts))
 	// Each element's start tag (the parser copies a formatting element's attributes to the
 	// copies it makes, so a tag can start more than one element).
@@ -305,6 +501,13 @@ func parseCut(src string, cuts []span) (*page, map[int]bool) {
 					// Ours comes first, and names a start tag.
 					if k, err := strconv.Atoi(a.Val); err == nil && !marked && k >= 0 && k < len(toks) && !toks[k].end {
 						start[n] = k
+						if c, ok := choiceOf[k]; ok {
+							made[c] = true
+							read[c] = asTokenizer
+							if n.Namespace != "" {
+								read[c] = asForeign
+							}
+						}
 					}
 					marked = true
 					continue
@@ -312,6 +515,8 @@ func parseCut(src string, cuts []span) (*page, map[int]bool) {
 				if c := cutIndex(a.Val, marker, len(cuts)); c >= 0 {
 					a.Val = src[cuts[c].from:cuts[c].to]
 					restored[c] = true
+				} else {
+					a.Val = clean(a.Val, nil)
 				}
 				if a.Key == "id" && a.Namespace == "" {
 					p.ids[a.Val]++
@@ -320,8 +525,33 @@ func parseCut(src string, cuts []span) (*page, map[int]bool) {
 			}
 			n.Attr = attrs
 		}
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			marks(c)
+		joined := false // a probe between the child and the one before it was taken out
+		for c := n.FirstChild; c != nil; {
+			next := c.NextSibling
+			switch c.Type {
+			case html.CommentNode:
+				if k, ok := strings.CutPrefix(c.Data, marker+"."); ok {
+					if k, err := strconv.Atoi(strings.TrimSuffix(k, ".")); err == nil && k >= 0 && k < len(choices) && c.Data == probe(k) {
+						inComment(k)
+						n.RemoveChild(c)
+						c, joined = next, true
+						continue
+					}
+				}
+				c.Data = clean(c.Data, inComment)
+			case html.TextNode:
+				c.Data = clean(c.Data, inText)
+				// Without the probe, the texts either side of it are one.
+				if prev := c.PrevSibling; c.Data == "" || joined && prev != nil && prev.Type == html.TextNode {
+					if c.Data != "" {
+						prev.Data += c.Data
+					}
+					n.RemoveChild(c)
+				}
+			default:
+				marks(c)
+			}
+			c, joined = next, false
 		}
 	}
 	marks(root)
@@ -330,8 +560,18 @@ func parseCut(src string, cuts []span) (*page, map[int]bool) {
 			bad[c] = true
 		}
 	}
+	var again map[int]reading
+	for c, ch := range choices {
+		if read[c] != ch.as {
+			again = map[int]reading{}
+			for c, ch := range choices {
+				again[ch.from] = read[c]
+			}
+			break
+		}
+	}
 	if len(bad) > 0 {
-		return nil, bad
+		return nil, bad, again
 	}
 	ends := p.endsOf(toks, start)
 	texts := p.textSpans(root)
@@ -366,7 +606,7 @@ func parseCut(src string, cuts []span) (*page, map[int]bool) {
 		return s
 	}
 	walk(root)
-	return p, nil
+	return p, nil, again
 }
 
 // textSpans finds the source of the page's text nodes: in document order, each is the next

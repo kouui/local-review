@@ -109,6 +109,57 @@ func TestCommentsOnARenderedPage(t *testing.T) {
 	}
 }
 
+// svgPage has an SVG the parser reads parts of otherwise than a tokenizer on its own: text in a
+// CDATA section, and a <style> with tags in it.
+const svgPage = `<!doctype html>
+<html>
+<body>
+  <svg viewBox="0 0 100 20">
+    <style><a title="</style><p>">.t{fill:red}</a></style>
+    <text class="t"><![CDATA[1 > 0, <b>bold</b>]]></text>
+  </svg>
+  <p>Below the chart.</p>
+</body>
+</html>
+`
+
+// Comments on the elements and text of such a page are where they were on each look, not outdated.
+func TestCommentsOnAPageWithSVG(t *testing.T) {
+	f := setup(t)
+	f.Write("site/chart.html", svgPage)
+	text := f.add(at("Label", "site/chart.html", "", map[string]any{"type": "html-element", "css": "body > svg > text"}))
+	eq(t, text.Selector.Element.Text, "1 > 0, <b>bold</b>")
+	p := f.add(at("Caption", "site/chart.html", "", map[string]any{"type": "html-element", "css": "body > p"}))
+	eq(t, p.Selector.Element.Text, "Below the chart.")
+	quote := f.add(at("Bold?", "site/chart.html", "", map[string]any{"type": "text-quote", "exact": "0, <b>bold", "prefix": "1 > ",
+		"suffix": "</b>", "rendered": true}))
+	eq(t, quote.Selector.Quote.Exact, "0, <b>bold")
+	var first []AnchorAt
+	for range 3 {
+		a := must[*Anchors](t)(f.repo.Anchors("site/chart.html", "")).Comments
+		for _, x := range a {
+			if x.Outdated {
+				t.Fatalf("outdated: %+v", x)
+			}
+		}
+		if first == nil {
+			first = a
+		}
+		eq(t, a, first)
+	}
+	byID := map[string]AnchorAt{}
+	for _, x := range first {
+		byID[x.ID] = x
+	}
+	eq(t, byID[text.ID].Element, &anchor.Element{CSS: "body > svg > text", Tag: "text", Text: "1 > 0, <b>bold</b>"})
+	eq(t, byID[p.ID].Element, &anchor.Element{CSS: "body > p", Tag: "p", Text: "Below the chart."})
+	eq(t, byID[quote.ID].Text.Exact, "0, <b>bold")
+	out := f.list(ListOptions{})
+	if strings.Contains(out, "OUTDATED") || strings.Contains(out, "data-local-review-") {
+		t.Fatalf("list:\n%s", out)
+	}
+}
+
 // An element picked on the rendered page comes with its tag and text: the comment goes on the
 // element of the source that has them, not on whatever its path leads to there (the page's
 // scripts may have put another element before it); one the source doesn't have is refused.

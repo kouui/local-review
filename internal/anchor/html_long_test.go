@@ -6,7 +6,6 @@ import (
 	"math/rand"
 	"os"
 	"reflect"
-	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -61,18 +60,17 @@ func pageDump(p *page) string {
 		}
 		b.WriteString(r.String())
 	}
-	// The marks of a parse are random; a page whose parts the parser reads otherwise than the
-	// tokenizer (as in an SVG's <![CDATA[ ]]>) shows them as text.
-	return markRe.ReplaceAllString(b.String(), "data-local-review-MARK")
+	return b.String()
 }
 
-var markRe = regexp.MustCompile(`data-local-review-[0-9a-f]{0,16}`)
-
 // sameParse checks that parsing src with quoted values of at least min bytes cut finds what
-// parsing it in full does.
+// parsing it in full does, with no mark of either parse in it.
 func sameParse(t *testing.T, name, src string, min int) {
 	t.Helper()
 	want, got := pageDump(parseLong(src, 0)), pageDump(parseLong(src, min))
+	if markRe.MatchString(want) || markRe.MatchString(got) {
+		t.Errorf("%s (values from %d bytes cut): a mark is in the parse:\n%.2000q", name, min, got)
+	}
 	if got != want {
 		i := 0
 		for i < len(got) && i < len(want) && got[i] == want[i] {
@@ -136,6 +134,9 @@ func longPages() map[string]string {
 // cut from 1 byte up (most values in the test pages then) and from the length pages use.
 func TestCutValuesParseTheSame(t *testing.T) {
 	pages := longPages()
+	for name, src := range foreignPages() {
+		pages[name] = src
+	}
 	pages["site"] = site
 	for _, f := range []string{"../../web/index.html", "../../web/dist/index.html"} {
 		data, err := os.ReadFile(f)
@@ -171,7 +172,7 @@ func TestLongValuesAreCut(t *testing.T) {
 		if len(cuts) == 0 {
 			t.Errorf("%s: no long value", name)
 		}
-		if _, bad := parseCut(src, cuts); bad != nil {
+		if _, bad, _ := parseCut(src, cuts, nil); bad != nil {
 			t.Errorf("%s: %d of %d values not cut", name, len(bad), len(cuts))
 		}
 	}
@@ -207,6 +208,9 @@ func TestCutValuesParseTheSameRandomly(t *testing.T) {
 
 func FuzzCutValues(f *testing.F) {
 	for _, src := range longPages() {
+		f.Add(src[:min(len(src), 5000)])
+	}
+	for _, src := range foreignPages() {
 		f.Add(src[:min(len(src), 5000)])
 	}
 	f.Add(site)
