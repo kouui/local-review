@@ -173,6 +173,22 @@ func compared(v string) bool {
 // isSpaceByte is the tokenizer's whitespace in tags.
 func isSpaceByte(c byte) bool { return c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == '\f' }
 
+// leadingSpace is how long the whitespace text starts with is: whitespace, and character
+// references to it (&#10; or &NewLine;), which the parser reads as the same.
+func leadingSpace(text []byte) int {
+	n := 0
+	for n < len(text) {
+		if isSpaceByte(text[n]) {
+			n++
+		} else if dec, m := charRef(text[n:]); m > 0 && strings.TrimLeft(dec, " \t\n\r\f") == "" {
+			n += m
+		} else {
+			break
+		}
+	}
+	return n
+}
+
 // placeholder is what the page's parse reads in place of the k-th cut value. The marker makes it
 // one no page has.
 func placeholder(marker string, k int) string { return marker + "-" + strconv.Itoa(k) }
@@ -236,11 +252,12 @@ var rawText = map[string]bool{"iframe": true, "noembed": true, "noframes": true,
 // It also finds out how the parser read each one. read has that, as readings has it, when it is
 // not what was read (else read is nil, and the page is read as the parser reads it). An element
 // made of a raw text tag tells it by its namespace. Else a probe does: a comment after the tag
-// (after the whitespace after it: the parser drops a <textarea>'s first newline, and keeps only
-// the whitespace of some text) is a comment or raw text, which the parser may drop; text after
-// <![CDATA[ is text or a bogus comment. The probes are taken out of what the parser built. Up to
-// the first part readings has wrong, the page is read as the parser reads it, so read has that
-// part right, and with read the page is read so further: a few parses read all of it so.
+// (after the whitespace after it, &#10; and the like too: the parser drops a <textarea>'s first
+// newline, and keeps only the whitespace of some text) is a comment or raw text, which the parser
+// may drop; text after <![CDATA[ is text or a bogus comment. The probes are taken out of what the
+// parser built. Up to the first part readings has wrong, the page is read as the parser reads it,
+// so read has that part right, and with read the page is read so further: a few parses read all
+// of it so.
 func parseCut(src string, cuts []span, readings map[int]reading) (*page, map[int]bool, map[int]reading) {
 	p := &page{src: src, at: map[*html.Node]span{}, ids: map[string]int{}, fps: map[*html.Node]string{}}
 	var toks []token
@@ -326,7 +343,7 @@ func parseCut(src string, cuts []span, readings map[int]reading) (*page, map[int
 		written := 0 // what of raw is in marked
 		if probeNext >= 0 {
 			if tt == html.TextToken {
-				written = len(raw) - len(bytes.TrimLeft(raw, " \t\n\r\f"))
+				written = leadingSpace(raw)
 				marked.Write(raw[:written])
 			}
 			fmt.Fprintf(&marked, "<!--%s-->", probe(probeNext))

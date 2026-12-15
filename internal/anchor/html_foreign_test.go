@@ -40,6 +40,8 @@ func foreignPages() map[string]string {
 		"select script":     `<select><script><option title="</script><option>">a</option></select><p>after</p>`,
 		"svg with images": `<svg><style>.a{fill:red}</style><image href="` + img + `"/><![CDATA[<img src="` + img + `">]]>` +
 			`<text><![CDATA[<b title="` + img + `">]]>t</text></svg><img src="` + img + `"><p>after</p>`,
+		"textarea newline": "<textarea>&#10;x</textarea><textarea>&NewLine;&#x0A;y</textarea><textarea>&#x0a z</textarea><textarea>\n&#10;w</textarea>" +
+			"<svg><textarea>&#10;v</textarea></svg><p>after</p>",
 		"closed raw text": "<head><script src=a.js />var a;</script></head><p>x</p><textarea/>t</textarea><p>y</p>",
 		"icons":           strings.Repeat(`<p>i</p><svg viewBox="0 0 8 8"><title>Icon</title><style>.s{stroke:#000}</style><path class="s" d="M0 0L8 8"/></svg>`, 20),
 	}
