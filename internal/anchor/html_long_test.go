@@ -64,12 +64,19 @@ func pageDump(p *page) string {
 }
 
 // sameParse checks that parsing src with quoted values of at least min bytes cut finds what
-// parsing it in full does, with no mark of either parse in it.
+// parsing it in full does, with no mark of either parse in it. The page may have what looks like
+// a mark (a fuzzed one, say): each parse's marks are its own, at random, so a mark of one parse
+// in what it finds isn't in what the other finds, and a mark in both is the page's.
 func sameParse(t *testing.T, name, src string, min int) {
 	t.Helper()
 	want, got := pageDump(parseLong(src, 0)), pageDump(parseLong(src, min))
-	if markRe.MatchString(want) || markRe.MatchString(got) {
-		t.Errorf("%s (values from %d bytes cut): a mark is in the parse:\n%.2000q", name, min, got)
+	for _, d := range [][2]string{{want, got}, {got, want}} {
+		for _, m := range markRe.FindAllString(d[0], -1) {
+			if !strings.Contains(d[1], m) {
+				t.Errorf("%s (values from %d bytes cut): a mark %s is in the parse:\n%.2000q", name, min, m, d[0])
+				break
+			}
+		}
 	}
 	if got != want {
 		i := 0
@@ -132,6 +139,13 @@ func longPages() map[string]string {
 	}
 }
 
+// authorMarks is a page with what looks like a parse's marks (see newMarker) in its own text,
+// attributes and ids, which a parse finds as they are.
+const authorMarks = `<p title="data-local-review-deadbeefdeadbeef">x</p><p>see data-local-review-0123456789abcdef here</p>` +
+	`<p class="data-local-review-0123456789abcdef k" id="data-local-review-fedcba9876543210">y</p>` +
+	`<p DATA-LOCAL-REVIEW-ABCDEF0123456789="1" data-local-review-abcdef0123456789.1.>z</p><!--data-local-review-deadbeefdeadbeef.0.-->` +
+	`<svg><text><![CDATA[data-local-review-deadbeefdeadbeef.2.]]></text></svg><img alt="&#100;ata-local-review-deadbeefdeadbeef">`
+
 // Parsing with long values cut finds exactly what parsing in full does, wherever values are,
 // cut from 1 byte up (most values in the test pages then) and from the length pages use.
 func TestCutValuesParseTheSame(t *testing.T) {
@@ -140,6 +154,7 @@ func TestCutValuesParseTheSame(t *testing.T) {
 		pages[name] = src
 	}
 	pages["site"] = site
+	pages["author marks"] = authorMarks
 	for _, f := range []string{"../../web/index.html", "../../web/dist/index.html"} {
 		data, err := os.ReadFile(f)
 		if err != nil {
@@ -216,6 +231,7 @@ func FuzzCutValues(f *testing.F) {
 		f.Add(src[:min(len(src), 5000)])
 	}
 	f.Add(site)
+	f.Add(authorMarks)
 	f.Fuzz(func(t *testing.T, src string) {
 		for _, min := range []int{1, 3} {
 			sameParse(t, "fuzzed", src, min)
