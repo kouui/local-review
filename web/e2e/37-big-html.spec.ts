@@ -3,7 +3,7 @@
 // its images; its elements and text take comments, which stay on them after a reload, and the
 // commit shows them too (its file is the same) with its own; as source it is a notice that it is
 // too large, its threads listed above it. A page bigger than the preview serves (64 MB) is a
-// notice rendered too.
+// notice rendered too. A binary one (a NUL in its first 8000 bytes) is a binary file, at any size.
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
@@ -15,6 +15,7 @@ import { api, dropComments, env, open, openFile, snapshotView } from './helpers'
 const DIR = 'big37';
 const PAGE = `${DIR}/figures.html`;
 const HUGE = `${DIR}/huge.html`;
+const BLOB = `${DIR}/blob.html`;
 const at = (p: string) => join(env.repo, p);
 
 /** A PNG of random grey pixels, which doesn't compress: about w × h bytes. */
@@ -66,6 +67,8 @@ test.beforeAll(() => {
   // Bigger than the preview serves: a sparse file, nothing written past its start.
   writeFileSync(at(HUGE), '<!doctype html>\n<p>Huge</p>\n');
   truncateSync(at(HUGE), 64 * 1024 * 1024 + 1);
+  // Binary, as git has it: a NUL near its start.
+  writeFileSync(at(BLOB), `<!doctype html>\n<p>Blob\0</p>\n${' '.repeat(3 << 20)}`);
   // The page in a commit that no branch points to (the repo's refs stay as they are).
   const index = join(env.repo, '.git', 'lr-e2e37-index');
   const genv = { ...process.env, GIT_INDEX_FILE: index };
@@ -219,4 +222,15 @@ test('a page bigger than the preview serves is a notice, rendered or as source',
   await page.getByTestId('render-toggle').getByRole('button', { name: '源码' }).click();
   await expect(page.getByTestId('snap-notice')).toHaveText('文件太大（64 MB），超过 2 MB 的显示上限。');
   await page.getByTestId('render-toggle').getByRole('button', { name: '渲染' }).click();
+});
+
+test('a page with a NUL near its start is a binary file over 2 MB too, not rendered', async ({ page }) => {
+  expect(await api(`/api/file?path=${BLOB}`)).toMatchObject({ binary: true, too_large: false, text: null });
+  await open(page);
+  await snapshotView(page);
+  await openFile(page, BLOB);
+  await expect(page.getByTestId('snap-notice')).toHaveText('二进制文件，无法显示。');
+  await expect(page.getByTestId('snap-readonly')).toHaveText('二进制文件，只读');
+  await expect(page.getByTestId('render-toggle')).toHaveCount(0);
+  await expect(page.getByTestId('preview-frame')).toHaveCount(0);
 });

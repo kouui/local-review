@@ -223,9 +223,10 @@ func (r *Repo) emptyDirs(files []string) ([]string, error) {
 }
 
 // FileContent is one file of a snapshot. Text is nil for a binary file and for one bigger than
-// MaxFileSize (TooLarge). Hash is the git blob id of the content, which says whether comment
-// anchors were worked out against this same content (see Anchors): "" when it is too large to
-// read, which an HTML page is only over MaxRawSize (see readLimit).
+// MaxFileSize (TooLarge); a file that is read, as an HTML page is up to MaxRawSize, is Binary at
+// any size. Hash is the git blob id of the content, which says whether comment anchors were worked
+// out against this same content (see Anchors): "" when it is too large to read, which an HTML
+// page is only over MaxRawSize (see readLimit).
 type FileContent struct {
 	Path     string  `json:"path"`
 	Rev      string  `json:"rev"`
@@ -375,10 +376,10 @@ func (r *Repo) SnapshotFile(p, rev string) (*FileContent, error) {
 func fileContent(p, rev string, data []byte, size int64) *FileContent {
 	out := &FileContent{Path: p, Rev: rev, Size: size}
 	switch {
+	case IsBinary(data): // at any size it is read to (an HTML page's is bigger, see readLimit)
+		out.Binary = true
 	case size > MaxFileSize:
 		out.TooLarge = true
-	case IsBinary(data):
-		out.Binary = true
 	default:
 		text := textutil.DecodeUTF8(data)
 		out.Text = &text

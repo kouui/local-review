@@ -278,3 +278,31 @@ func TestCommentsOnABigPage(t *testing.T) {
 		t.Fatalf("big.txt: %+v", a)
 	}
 }
+
+// An HTML file with a NUL in its first 8000 bytes is binary, as git has it, at any size the
+// preview serves: its content says so, as a small one's does, so that the Snapshot view shows it
+// as a binary file rather than rendering it, and its comments are placed in it as in a small one.
+func TestABinaryPageAtAnySize(t *testing.T) {
+	f := setup(t)
+	const path = "site/blob.html"
+	src := "<!doctype html>\n<body>\n<p>Before\x00after.</p>\n</body>\n"
+	for _, size := range []int{len(src), MaxFileSize + 1, 5 << 20} {
+		f.Write(path, src+strings.Repeat(" ", size-len(src)))
+		fc := must[*FileContent](t)(f.repo.SnapshotFile(path, ""))
+		if !fc.Binary || fc.TooLarge || fc.Text != nil || fc.Editable || fc.Hash != f.Git("hash-object", path) || fc.Size != int64(size) {
+			t.Fatalf("%d bytes: %+v", size, fc)
+		}
+		c := f.add(at("What?", path, "", map[string]any{"type": "html-element", "css": "body > p"}))
+		a := must[*Anchors](t)(f.repo.Anchors(path, ""))
+		eq(t, a.Hash, fc.Hash)
+		var got *AnchorAt
+		for i := range a.Comments {
+			if a.Comments[i].ID == c.ID {
+				got = &a.Comments[i]
+			}
+		}
+		if got == nil || got.Outdated || got.Element == nil || got.Element.CSS != "body > p" || *got.CurrentLine != 3 {
+			t.Fatalf("%d bytes: anchor %+v", size, got)
+		}
+	}
+}
