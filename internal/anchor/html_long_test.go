@@ -120,13 +120,15 @@ func longPages() map[string]string {
 		"html and body twice": `<html lang="` + long + `"><body class="` + long + `"><p>x</p><html data-a="` + long + `">` +
 			`<body data-b="` + img + `" id="b"><p>y</p></body></html>`,
 		"values in values": `<p title='&amp; x="` + long + `"'>t</p><p title="&quot; y='` + img + `'">u</p><p title="a'b" c='` + img + `'>v</p>`,
-		"template":         `<template><img src="` + img + `"><p>t</p></template><p>u</p>`,
-		"plaintext":        `<p>a</p><plaintext><img src="` + img + `">`,
-		"ends in a tag":    `<p>x</p><img src="` + img + `"`,
-		"ends in a value":  `<p>x</p><img src="` + img,
-		"select":           `<select><option>a<textarea x="` + long + `"></textarea><img src="` + img + `"></select>`,
-		"non-ascii":        "<p>日本語のテキスト</p><img alt=\"画像" + strings.Repeat("あ", 500) + "\" src=\"" + img + "\"><p>✓ done</p>",
-		"crlf":             strings.ReplaceAll(pageOfImages(20_000, 2000), "\n", "\r\n"),
+		"compared values": `<table><input type="hidden">0</table><input type='HIDDEN'><math><annotation-xml encoding="text/html">` +
+			`<p>x</p></annotation-xml><annotation-xml encoding="Application/XHTML+XML"><p>y</p></annotation-xml></math>`,
+		"template":        `<template><img src="` + img + `"><p>t</p></template><p>u</p>`,
+		"plaintext":       `<p>a</p><plaintext><img src="` + img + `">`,
+		"ends in a tag":   `<p>x</p><img src="` + img + `"`,
+		"ends in a value": `<p>x</p><img src="` + img,
+		"select":          `<select><option>a<textarea x="` + long + `"></textarea><img src="` + img + `"></select>`,
+		"non-ascii":       "<p>日本語のテキスト</p><img alt=\"画像" + strings.Repeat("あ", 500) + "\" src=\"" + img + "\"><p>✓ done</p>",
+		"crlf":            strings.ReplaceAll(pageOfImages(20_000, 2000), "\n", "\r\n"),
 	}
 }
 

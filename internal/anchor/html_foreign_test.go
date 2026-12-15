@@ -34,7 +34,7 @@ func foreignPages() map[string]string {
 		"svg plaintext":     `<svg><plaintext></plaintext><text>t</text></svg><p>after</p>`,
 		"svg iframe xmp":    `<svg><iframe><g id="</iframe><p>"/></iframe><xmp><g id="</xmp><p>"/></xmp><noscript><g/></noscript></svg><p>z</p>`,
 		"nested svg style":  `<svg><style><svg><style><svg><style><a title="</style><p>"></a></style></svg></style></svg></style></svg><p>x</p>`,
-		"integration point": `<svg><foreignObject><style><a title="</style>"></style><p>f</p></foreignObject></svg><math><mi><style><i></style></mi><annotation-xml encoding=text/html><title><b></title></annotation-xml></math>`,
+		"integration point": `<svg><foreignObject><style><a title="</style>"></style><p>f</p></foreignObject></svg><math><mi><style><i></style></mi><annotation-xml encoding="text/html"><title><b></title></annotation-xml></math>`,
 		"select style":      `<select><style><option title="</style><option>">a</option></select><p>after</p>`,
 		"select raw tags":   "<select><title><option>t</option></title><textarea>\n<option>u</option></textarea><xmp> <option>v</option></xmp><plaintext><option>w</option></select><p>after</p>",
 		"select script":     `<select><script><option title="</script><option>">a</option></select><p>after</p>`,

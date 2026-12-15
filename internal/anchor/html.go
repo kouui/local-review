@@ -94,8 +94,8 @@ func parsePage(src string) *page { return parseLong(src, longValue) }
 // parse (and after a few tries, all are). A placeholder read as a whole quoted value has no quote
 // in it, as the value it stands for has none, so what comes after is read the same either way:
 // the tokens, the elements and the text are the same but for those values. (The parser looks at
-// a value only to compare it with short words, as for <input type=hidden>, or with another
-// element's attributes, which our marks, different on each tag, always tell apart.)
+// a value only to compare it with a few words, as for <input type=hidden>, which are not cut, or
+// with another element's attributes, which our marks, different on each tag, always tell apart.)
 func parseLong(src string, min int) *page {
 	cuts := longValues(src, min)
 	var readings map[int]reading
@@ -123,7 +123,8 @@ func parseLong(src string, min int) *page {
 
 // longValues finds what may be quoted attribute values of at least min bytes in src (none when
 // min is 0 or less): what is in quotes after an = (and spaces), with no character reference, CR
-// or NUL in it, so that its text is the value as the parser reads it. They are in order, apart.
+// or NUL in it, so that its text is the value as the parser reads it, and not a word the parser
+// compares values with. They are in order, apart.
 func longValues(src string, min int) []span {
 	var out []span
 	if min <= 0 {
@@ -151,7 +152,7 @@ func longValues(src string, min int) []span {
 			return out
 		}
 		v := src[j+1 : j+1+n]
-		if n < min || strings.IndexByte(v, '&') >= 0 || strings.IndexByte(v, '\r') >= 0 || strings.IndexByte(v, 0) >= 0 {
+		if n < min || strings.IndexByte(v, '&') >= 0 || strings.IndexByte(v, '\r') >= 0 || strings.IndexByte(v, 0) >= 0 || compared(v) {
 			// Short ones are looked in too: an = in a value, or a quote in text, may come
 			// before a long value.
 			i = j + 1
@@ -160,6 +161,13 @@ func longValues(src string, min int) []span {
 		out = append(out, span{j + 1, j + 1 + n})
 		i = j + 1 + n + 1
 	}
+}
+
+// compared reports whether v is a word the parser compares an attribute value with (as it reads
+// an <input type=hidden>, or an <annotation-xml encoding=text/html> in MathML): the parse would
+// differ with a placeholder in its place.
+func compared(v string) bool {
+	return strings.EqualFold(v, "hidden") || strings.EqualFold(v, "text/html") || strings.EqualFold(v, "application/xhtml+xml")
 }
 
 // isSpaceByte is the tokenizer's whitespace in tags.
