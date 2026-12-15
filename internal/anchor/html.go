@@ -421,12 +421,7 @@ func parseCut(src string, cuts []span, readings map[int]reading) (*page, map[int
 		case html.TextToken:
 			if !inUnshown && inTemplate == 0 {
 				if cdata >= 0 {
-					// A CDATA section's text: what is between <![CDATA[ and ]]>.
-					s := raw[len("<![CDATA["):]
-					if bytes.HasSuffix(s, []byte("]]>")) {
-						s = s[:len(s)-len("]]>")]
-					}
-					p.addText(&text, s, from+len("<![CDATA["))
+					p.addText(&text, sectionText(raw), from+len("<![CDATA["))
 				} else {
 					p.addText(&text, raw, from)
 				}
@@ -436,7 +431,11 @@ func parseCut(src string, cuts []span, readings map[int]reading) (*page, map[int
 		for c := first; c < next; c++ {
 			bad[c] = true
 		}
-		if cdata >= 0 {
+		// An empty section ends where its ]]> does (or the page), read either way, with no text
+		// for the parser to add: it needs no probe, which would be text the parser adds where it
+		// adds none (in <desc>, <mi> and the like, a text makes it reopen the formatting elements
+		// a </p> closed: <p><b>x</p>).
+		if cdata >= 0 && len(sectionText(raw)) > 0 {
 			marked.Write(raw[:len("<![CDATA[")])
 			marked.WriteString(probe(cdata))
 			written = len("<![CDATA[")
@@ -633,6 +632,16 @@ func parseCut(src string, cuts []span, readings map[int]reading) (*page, map[int
 	}
 	walk(root)
 	return p, nil, again
+}
+
+// sectionText is the text of a <![CDATA[ section read as raw: what is between <![CDATA[ and ]]>
+// (or the end of the page, or of a bogus comment).
+func sectionText(raw []byte) []byte {
+	s := raw[len("<![CDATA["):]
+	if bytes.HasSuffix(s, []byte("]]>")) {
+		s = s[:len(s)-len("]]>")]
+	}
+	return s
 }
 
 // textSpans finds the source of the page's text nodes: in document order, each is the next
