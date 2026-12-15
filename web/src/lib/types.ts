@@ -231,7 +231,7 @@ export interface Version {
   watching: boolean;
   /** Tree.version now (asked with tree=1). */
   tree?: string;
-  /** The hash of the file asked about now ("" when it is gone). */
+  /** The hash of the file asked about now (see diskHash; "" when it is gone). */
   file?: string;
 }
 
@@ -242,7 +242,10 @@ export interface FileContent {
   binary: boolean;
   too_large: boolean;
   text: string | null;
-  /** Git blob id of the content; "" when it is too large to read. */
+  /**
+   * Git blob id of the content; "" when it is too large to read (an HTML page over 64 MB, any other
+   * file over 2 MB: an HTML page of 2 to 64 MB has a hash but no text).
+   */
   hash: string;
   /** A working-tree text file the editor can open (UTF-8, one kind of line ending). */
   editable: boolean;

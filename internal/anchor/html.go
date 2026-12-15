@@ -73,15 +73,138 @@ type token struct {
 	selfClosed bool
 }
 
+// longValue is the length from which a quoted attribute value (an image's data: URI, say) is
+// left out of what the tokenizer and the parser read (see parseLong).
+const longValue = 1 << 10
+
 // parsePage parses src as a browser would.
-func parsePage(src string) *page {
+func parsePage(src string) *page { return parseLong(src, longValue) }
+
+// parseLong parses src as parsePage does, reading quoted attribute values of at least min bytes
+// as short placeholders: a page with many images inline is a few elements and megabytes of
+// base64, and the tokenizer and the parser would go through every byte of it, and copy it, only
+// to read it as one attribute. What it finds is what parsing all of src finds, to the byte: the
+// values are put back in the elements, and the source positions are those in src.
+//
+// What may be a long quoted value is found by a quick scan (longValues), which doesn't know
+// where tags are: it may be in a script, a comment or text. Each is checked to be read as a
+// quoted attribute value, its placeholder as a whole, by both the tokenizer (one of its tag's
+// attributes) and the parser (one of an element's); those that aren't are read in full on a new
+// parse (and after a few tries, all are). A placeholder read as a whole quoted value has no quote
+// in it, as the value it stands for has none, so what comes after is read the same either way:
+// the tokens, the elements and the text are the same but for those values. (The parser looks at
+// a value only to compare it with short words, as for <input type=hidden>, or with another
+// element's attributes, which our marks, different on each tag, always tell apart.)
+func parseLong(src string, min int) *page {
+	cuts := longValues(src, min)
+	for try := 1; ; try++ {
+		p, bad := parseCut(src, cuts)
+		if bad == nil {
+			return p
+		}
+		kept := cuts[:0]
+		for k, c := range cuts {
+			if !bad[k] && try < 3 {
+				kept = append(kept, c)
+			}
+		}
+		cuts = kept
+	}
+}
+
+// longValues finds what may be quoted attribute values of at least min bytes in src (none when
+// min is 0 or less): what is in quotes after an = (and spaces), with no character reference, CR
+// or NUL in it, so that its text is the value as the parser reads it. They are in order, apart.
+func longValues(src string, min int) []span {
+	var out []span
+	if min <= 0 {
+		return out
+	}
+	for i := 0; ; {
+		k := strings.IndexByte(src[i:], '=')
+		if k < 0 {
+			return out
+		}
+		j := i + k + 1
+		for j < len(src) && isSpaceByte(src[j]) {
+			j++
+		}
+		if j == len(src) {
+			return out
+		}
+		i = j
+		q := src[j]
+		if q != '"' && q != '\'' {
+			continue
+		}
+		n := strings.IndexByte(src[j+1:], q)
+		if n < 0 {
+			return out
+		}
+		v := src[j+1 : j+1+n]
+		if n < min || strings.IndexByte(v, '&') >= 0 || strings.IndexByte(v, '\r') >= 0 || strings.IndexByte(v, 0) >= 0 {
+			// Short ones are looked in too: an = in a value, or a quote in text, may come
+			// before a long value.
+			i = j + 1
+			continue
+		}
+		out = append(out, span{j + 1, j + 1 + n})
+		i = j + 1 + n + 1
+	}
+}
+
+// isSpaceByte is the tokenizer's whitespace in tags.
+func isSpaceByte(c byte) bool { return c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == '\f' }
+
+// placeholder is what the page's parse reads in place of the k-th cut value. The marker makes it
+// one no page has.
+func placeholder(marker string, k int) string { return marker + "-" + strconv.Itoa(k) }
+
+// cutIndex is the cut whose placeholder v is, or -1.
+func cutIndex(v, marker string, n int) int {
+	if len(v) <= len(marker)+1 || !strings.HasPrefix(v, marker) {
+		return -1
+	}
+	if k, err := strconv.Atoi(v[len(marker)+1:]); err == nil && k >= 0 && k < n && v == placeholder(marker, k) {
+		return k
+	}
+	return -1
+}
+
+// parseCut parses src with the values cuts (spans of src, in order) read as placeholders. It
+// returns the page; or, when some of them aren't read as the quoted attribute values they seemed
+// to be, which of them (and no page).
+func parseCut(src string, cuts []span) (*page, map[int]bool) {
 	p := &page{src: src, at: map[*html.Node]span{}, ids: map[string]int{}, fps: map[*html.Node]string{}}
 	var toks []token
 	var marked strings.Builder
 	var text strings.Builder
 	marker := newMarker()
-	z := html.NewTokenizer(strings.NewReader(src))
-	off := 0
+	// The source the tokenizer reads: src with each cut value replaced by its placeholder, which
+	// starts at short[at[k]].
+	short := src
+	at := make([]int, len(cuts))
+	if len(cuts) > 0 {
+		// Its length, not src's: the cut values may be nearly all of src.
+		n := len(src)
+		for k, c := range cuts {
+			n += len(placeholder(marker, k)) - (c.to - c.from)
+		}
+		var b strings.Builder
+		b.Grow(n)
+		prev := 0
+		for k, c := range cuts {
+			b.WriteString(src[prev:c.from])
+			at[k] = b.Len()
+			b.WriteString(placeholder(marker, k))
+			prev = c.to
+		}
+		b.WriteString(src[prev:])
+		short = b.String()
+	}
+	bad := map[int]bool{}
+	z := html.NewTokenizer(strings.NewReader(short))
+	off, shortOff, next := 0, 0, 0 // where the token starts in src and in short; the first cut after it
 	inUnshown, inTemplate := false, 0
 	for {
 		tt := z.Next()
@@ -90,6 +213,11 @@ func parsePage(src string) *page {
 		}
 		raw := z.Raw()
 		from := off
+		// The cuts in this token, which is that much longer in src.
+		first := next
+		for shortOff += len(raw); next < len(cuts) && at[next] < shortOff; next++ {
+			off += cuts[next].to - cuts[next].from - len(placeholder(marker, next))
+		}
 		off += len(raw)
 		switch tt {
 		case html.StartTagToken, html.SelfClosingTagToken:
@@ -107,6 +235,23 @@ func parsePage(src string) *page {
 			} else if unshown[n] && tt == html.StartTagToken {
 				inUnshown = true
 			}
+			if next > first {
+				// Each cut in the tag must be one of its attribute values (read after raw is
+				// copied: the tokenizer lowercases and unescapes them in place).
+				read := map[int]bool{}
+				for more := true; more; {
+					var v []byte
+					_, v, more = z.TagAttr()
+					if c := cutIndex(string(v), marker, len(cuts)); c >= first && c < next {
+						read[c] = true
+					}
+				}
+				for c := first; c < next; c++ {
+					if !read[c] {
+						bad[c] = true
+					}
+				}
+			}
 			continue
 		case html.EndTagToken:
 			name, _ := z.TagName()
@@ -121,14 +266,28 @@ func parsePage(src string) *page {
 				p.addText(&text, raw, from)
 			}
 		}
+		// A cut anywhere else (in text, a comment, an end tag) was no attribute value.
+		for c := first; c < next; c++ {
+			bad[c] = true
+		}
 		marked.Write(raw)
+	}
+	// Nor was one after the last token (in a tag the file ends in).
+	for c := next; c < len(cuts); c++ {
+		bad[c] = true
+	}
+	if len(bad) > 0 {
+		return nil, bad
 	}
 	p.text = text.String()
 
 	root, err := html.Parse(strings.NewReader(marked.String()))
 	if err != nil {
-		return p
+		return p, nil
 	}
+	// Each cut must be an element's attribute value for the parser too (its tokenizer may read
+	// a part of the page as text where ours reads tags, as in an SVG's <![CDATA[ ]]>).
+	restored := make([]bool, len(cuts))
 	// Each element's start tag (the parser copies a formatting element's attributes to the
 	// copies it makes, so a tag can start more than one element).
 	start := map[*html.Node]int{}
@@ -150,6 +309,10 @@ func parsePage(src string) *page {
 					marked = true
 					continue
 				}
+				if c := cutIndex(a.Val, marker, len(cuts)); c >= 0 {
+					a.Val = src[cuts[c].from:cuts[c].to]
+					restored[c] = true
+				}
 				if a.Key == "id" && a.Namespace == "" {
 					p.ids[a.Val]++
 				}
@@ -162,6 +325,14 @@ func parsePage(src string) *page {
 		}
 	}
 	marks(root)
+	for c, ok := range restored {
+		if !ok {
+			bad[c] = true
+		}
+	}
+	if len(bad) > 0 {
+		return nil, bad
+	}
 	ends := p.endsOf(toks, start)
 	texts := p.textSpans(root)
 
@@ -195,7 +366,7 @@ func parsePage(src string) *page {
 		return s
 	}
 	walk(root)
-	return p
+	return p, nil
 }
 
 // textSpans finds the source of the page's text nodes: in document order, each is the next
@@ -595,14 +766,38 @@ func (p *page) fingerprint(e *html.Node) string {
 	fp := firstRunes(b.String(), FingerprintLen)
 	if fp == "" {
 		for _, k := range []string{"alt", "title", "aria-label", "src", "href", "placeholder", "value", "name"} {
-			if v := strings.Join(strings.Fields(attr(e, k)), " "); v != "" {
-				fp = firstRunes(v, FingerprintLen)
+			if fp = firstWords(attr(e, k), FingerprintLen); fp != "" {
 				break
 			}
 		}
 	}
 	p.fps[e] = fp
 	return fp
+}
+
+// firstWords is the first n characters of s with each run of whitespace as one space and none at
+// either end: firstRunes(strings.Join(strings.Fields(s), " "), n), read only as far as that takes
+// (an image's src may be megabytes of data).
+func firstWords(s string, n int) string {
+	var b strings.Builder
+	count, space := 0, false
+	for i := 0; i < len(s) && count < n; {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if unicode.IsSpace(r) {
+			space = count > 0
+		} else {
+			if space {
+				b.WriteByte(' ')
+				count, space = count+1, false
+			}
+			if count < n {
+				b.WriteString(s[i : i+size])
+				count++
+			}
+		}
+		i += size
+	}
+	return b.String()
 }
 
 // lines is the first and last line of a source span.

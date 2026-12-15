@@ -2,7 +2,8 @@
   // Snapshot mode: one file of the working tree or of a revision, with its review threads. Lines
   // and ranges of a text file take comments like the diff; any file (binary too) takes a comment
   // on the whole file. An HTML file is shown rendered (PreviewPane), where elements and text take
-  // comments, or as source, where an element's comment sits under the lines of its element. An
+  // comments (up to 64 MB, as the preview serves it), or as source (up to 2 MB, as any text), where
+  // an element's comment sits under the lines of its element. An
   // image is shown as one (ImageView), an SVG as an image or as source, as an HTML file is; shown
   // as an image, the threads on its lines are listed above it, each with a way to its lines.
   // Threads come from /api/anchors, placed in the very content shown.
@@ -35,9 +36,14 @@
     untrack(() => void snap.loadAnchors());
   });
 
-  // An HTML file with text to render.
-  const page = $derived(!!content && isHTML(content.path) && content.text !== null && !!meta.preview);
+  /**
+   * An HTML file, to render. Over 2 MB it has no text to show as source, but the preview renders
+   * it up to MAX_RAW_SIZE, and the server places its comments in it as far (it has a hash).
+   */
+  const page = $derived(!!content && isHTML(content.path) && !content.binary && !!meta.preview);
   const rendered = $derived(page && snap.render);
+  /** Rendered by PreviewPane, with the threads beside it; a page too big for the preview is a notice. */
+  const previewed = $derived(rendered && !!content && content.size <= MAX_RAW_SIZE);
   /** An image, loaded from the preview server without scripts (a file too big for it is a notice). */
   const image = $derived(!!content && isImage(content.path) && !!meta.preview_nojs);
   /** An SVG, which is text too: shown as an image or as source. */
@@ -183,7 +189,7 @@
     {#if editing && snap.saveError}
       <div class="note"><span class="err" data-testid="save-error" data-content>{t('editor.saveFailed', { error: snap.saveError })}</span></div>
     {/if}
-    {#if content && !rendered && !editing && (placed.outside.length || imageLines.length || fileForms.length)}
+    {#if content && !previewed && !editing && (placed.outside.length || imageLines.length || fileForms.length)}
       <div class="outside" data-testid="file-threads">
         {#each placed.outside as c (c.id)}<Thread {c} showLoc />{/each}
         {#each imageLines as c (c.id)}
@@ -210,12 +216,15 @@
       {:else}
         <div class="note">{t('loading')}</div>
       {/if}
+    {:else if previewed}
+      <!-- Before the notice for big files: the preview renders pages up to MAX_RAW_SIZE. -->
+      <PreviewPane {content} items={placed.all} forms={forms.filter((f) => f.slot === 'file' || f.slot === 'preview')} />
+    {:else if rendered}
+      <div class="note" data-testid="snap-notice">{t('snapshot.tooLarge', { size: size(content.size), max: size(MAX_RAW_SIZE) })}</div>
     {:else if content.too_large}
       <div class="note" data-testid="snap-notice">{t('snapshot.tooLarge', { size: size(content.size), max: size(2 << 20) })}</div>
     {:else if content.binary}
       <div class="note" data-testid="snap-notice">{t('snapshot.binary')}</div>
-    {:else if rendered}
-      <PreviewPane {content} items={placed.all} forms={forms.filter((f) => f.slot === 'file' || f.slot === 'preview')} />
     {:else}
       <FileViewer path={content.path} text={content.text ?? ''} threads={placed.lines}
                   forms={forms.filter((f) => f.slot !== 'file' && f.slot !== 'preview')} onpick={commentOnLines} />

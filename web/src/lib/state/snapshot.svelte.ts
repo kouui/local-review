@@ -20,6 +20,14 @@ export interface Editing {
   crlf: boolean;
 }
 
+/**
+ * What /api/version says a file on disk is (review.FileVersion), for a content read: its hash, or its
+ * size when it was too large to read (an HTML page over 64 MB, any other file over 2 MB).
+ */
+export function diskHash(c: FileContent): string {
+  return c.hash || `size:${c.size}`;
+}
+
 /** The parent folder of a path ("" at the top). */
 export function parentOf(path: string): string {
   const i = path.lastIndexOf('/');
@@ -97,7 +105,7 @@ export class SnapshotStore {
     if (this.editing?.path === d.path) return d.hash !== this.editing.hash;
     const c = this.content;
     if (!c || c.path !== d.path) return false;
-    return d.hash !== (c.too_large ? `size:${c.size}` : c.hash);
+    return d.hash !== diskHash(c);
   });
 
   /** The revision comments made here are about: the commit shown, or the live files. */
@@ -387,7 +395,7 @@ export class SnapshotStore {
 
   /** Notes a file just read or saved as what is on disk (see fileChanged). */
   private seen(c: FileContent) {
-    if (this.rev === '') this.diskFile = { path: c.path, hash: c.too_large ? `size:${c.size}` : c.hash };
+    if (this.rev === '') this.diskFile = { path: c.path, hash: diskHash(c) };
   }
 
   private polls = 0;
