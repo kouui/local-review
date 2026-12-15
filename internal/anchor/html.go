@@ -350,14 +350,15 @@ func parseCut(src string, cuts []span, readings map[int]reading) (*page, map[int
 				open = append(open, n)
 			}
 			// Mark the tag right after its name: <div class=x> becomes <div data-...="7" class=x>.
-			toks = append(toks, token{start: tt == html.StartTagToken && !voids[n], selfClosed: tt == html.SelfClosingTagToken,
-				name: n, from: from, to: off})
+			// A tag raw text follows has it as content, self-closed (<script src=x />) or not.
+			toks = append(toks, token{start: tt == html.StartTagToken && !voids[n] || rawNext,
+				selfClosed: tt == html.SelfClosingTagToken && !rawNext, name: n, from: from, to: off})
 			marked.Write(raw[:1+len(name)])
 			fmt.Fprintf(&marked, ` %s="%d"`, marker, k)
 			marked.Write(raw[1+len(name):])
 			if n == "template" && tt == html.StartTagToken {
 				inTemplate++
-			} else if unshown[n] && tt == html.StartTagToken && as != asIgnored {
+			} else if unshown[n] && (tt == html.StartTagToken || rawNext) && as != asIgnored {
 				inUnshown = true
 			}
 			if next > first {

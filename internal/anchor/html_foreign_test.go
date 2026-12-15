@@ -13,7 +13,8 @@ import (
 // foreignPages are pages the parser reads parts of otherwise than a tokenizer on its own does: a
 // <![CDATA[ ]]> section is text in an SVG or MathML element (and a bogus comment elsewhere), a
 // <style>, <title> or <script> in one has tags in it (not raw text), and a <select> ignores the
-// raw text tags in it (and reads tags after them).
+// raw text tags in it (and reads tags after them). And in HTML, a self-closed raw text tag
+// (<script src=x />) has the raw text after it as content.
 func foreignPages() map[string]string {
 	img := "data:image/png;base64," + inlineImage(3000)
 	return map[string]string{
@@ -39,7 +40,8 @@ func foreignPages() map[string]string {
 		"select script":     `<select><script><option title="</script><option>">a</option></select><p>after</p>`,
 		"svg with images": `<svg><style>.a{fill:red}</style><image href="` + img + `"/><![CDATA[<img src="` + img + `">]]>` +
 			`<text><![CDATA[<b title="` + img + `">]]>t</text></svg><img src="` + img + `"><p>after</p>`,
-		"icons": strings.Repeat(`<p>i</p><svg viewBox="0 0 8 8"><title>Icon</title><style>.s{stroke:#000}</style><path class="s" d="M0 0L8 8"/></svg>`, 20),
+		"closed raw text": "<head><script src=a.js />var a;</script></head><p>x</p><textarea/>t</textarea><p>y</p>",
+		"icons":           strings.Repeat(`<p>i</p><svg viewBox="0 0 8 8"><title>Icon</title><style>.s{stroke:#000}</style><path class="s" d="M0 0L8 8"/></svg>`, 20),
 	}
 }
 
@@ -119,6 +121,8 @@ func TestForeignContentText(t *testing.T) {
 		{"nested svg style", "x", "body > p", "x", "<p>x</p>"},
 		{"select style", "aafter", "body > select > option", "a", "<option title=\"</style><option>\">a</option>"},
 		{"select style", "aafter", "body > p", "after", "<p>after</p>"},
+		{"closed raw text", "xy", "head > script", "var a;", "<script src=a.js />var a;</script>"},
+		{"closed raw text", "xy", "body > textarea", "t", "<textarea/>t</textarea>"},
 	} {
 		p := parsePage(pages[c.page])
 		if p.text != c.text {
