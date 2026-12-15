@@ -2,6 +2,7 @@ package review
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -136,5 +137,144 @@ func TestCommentOnAPickedElement(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "not in the file as written") || !strings.Contains(err.Error(), "page JS off") {
 			t.Fatalf("%v: %v", bad, err)
 		}
+	}
+}
+
+// bigPage is an HTML page of a few paragraphs and images inline, with about size bytes of image
+// data in all: bigger than the source viewer shows (MaxFileSize).
+func bigPage(size int) string {
+	img := "data:image/png;base64," + strings.Repeat("iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB", size/4/32)
+	var b strings.Builder
+	b.WriteString("<!doctype html>\n<html>\n<body>\n")
+	for i := 1; i <= 4; i++ {
+		fmt.Fprintf(&b, "<section>\n<p>Figure %d shows the result.</p>\n<img alt=\"\" src=\"%s\">\n</section>\n", i, img)
+	}
+	b.WriteString("</body>\n</html>\n")
+	return b.String()
+}
+
+// An HTML page bigger than the source viewer shows, up to what the preview serves, has its
+// comments placed in it as a smaller one has: on its elements and text, in the working tree and at
+// a commit, following the file and outdated when what they are about is gone. Its content has a
+// hash, the same as its anchors'. A page bigger than the preview serves is not read: its comments
+// are listed, those on its elements and text outdated, as for any file too big to read.
+func TestCommentsOnABigPage(t *testing.T) {
+	f := setup(t)
+	src := bigPage(5 << 20)
+	if len(src) <= MaxFileSize || len(src) > MaxRawSize {
+		t.Fatalf("%d bytes", len(src))
+	}
+	const path = "site/figures.html"
+	f.Write(path, src)
+	elem := f.add(at("Which result?", path, "", map[string]any{"type": "html-element", "css": "body > section:nth-of-type(3) > p"}))
+	eq(t, elem.Selector.Element.Text, "Figure 3 shows the result.")
+	// An image is known by the start of its data.
+	data := src[strings.Index(src, "data:"):][:80]
+	img := f.add(at("Blurry", path, "", map[string]any{"type": "html-element", "css": "body > section:nth-of-type(4) > img",
+		"tag": "img", "text": data, "picked": true}))
+	eq(t, img.Selector.Element, &anchor.Element{CSS: "body > section:nth-of-type(4) > img", Tag: "img", Text: data})
+	picked := f.add(at("Which?", path, "", map[string]any{"type": "html-element", "css": "body > section:nth-of-type(5) > p",
+		"tag": "p", "text": "Figure 2 shows the result.", "picked": true}))
+	eq(t, picked.Selector.Element.CSS, "body > section:nth-of-type(2) > p")
+	quote := f.add(at("Shows?", path, "", map[string]any{"type": "text-quote", "exact": "4 shows", "prefix": "Figure ", "suffix": " the",
+		"rendered": true}))
+	eq(t, quote.Selector.Quote.Exact, "4 shows")
+	whole := f.add(at("Too big", path, "", fileSel))
+
+	fc := must[*FileContent](t)(f.repo.SnapshotFile(path, ""))
+	if !fc.TooLarge || fc.Text != nil || fc.Editable || fc.Hash != f.Git("hash-object", path) || fc.Size != int64(len(src)) {
+		t.Fatalf("file: %+v", fc)
+	}
+	eq(t, f.repo.FileVersion(path), fc.Hash)
+	placed := func(rev string) (*Anchors, map[string]AnchorAt) {
+		t.Helper()
+		a := must[*Anchors](t)(f.repo.Anchors(path, rev))
+		out := map[string]AnchorAt{}
+		for _, x := range a.Comments {
+			out[x.ID] = x
+		}
+		return a, out
+	}
+	check := func(rev string) {
+		t.Helper()
+		a, got := placed(rev)
+		eq(t, a.Hash, fc.Hash)
+		eq(t, got[elem.ID].Element, &anchor.Element{CSS: "body > section:nth-of-type(3) > p", Tag: "p", Text: "Figure 3 shows the result."})
+		eq(t, *got[elem.ID].CurrentLine, 13)
+		eq(t, got[picked.ID].Element.CSS, "body > section:nth-of-type(2) > p")
+		eq(t, got[img.ID].Element, img.Selector.Element)
+		eq(t, *got[img.ID].CurrentLine, 18)
+		eq(t, got[quote.ID].Text.Exact, "4 shows")
+		eq(t, *got[quote.ID].CurrentLine, 17)
+		if got[whole.ID].Annotation == nil || got[whole.ID].Outdated {
+			t.Fatalf("file comment: %+v", got[whole.ID])
+		}
+	}
+	check("")
+	// Committed: the same content at the commit, so its comments are there too, and a comment
+	// made at the commit is placed there.
+	f.Git("add", path)
+	f.Git("commit", "-qm", "figures")
+	check("HEAD")
+	head := f.Git("rev-parse", "HEAD")
+	pinned := f.add(at("At the commit", path, head, map[string]any{"type": "html-element", "css": "body > section:nth-of-type(1) > p"}))
+	_, got := placed(head)
+	eq(t, *got[pinned.ID].CurrentLine, 5)
+
+	// The agent adds a section first: the comments follow their element and text.
+	f.Write(path, strings.Replace(src, "<body>\n", "<body>\n<section><p>Intro.</p></section>\n", 1))
+	_, got = placed("")
+	eq(t, got[elem.ID].Element.CSS, "body > section:nth-of-type(4) > p")
+	eq(t, *got[elem.ID].CurrentLine, 14)
+	eq(t, *got[quote.ID].CurrentLine, 18)
+	if _, ok := got[pinned.ID]; ok {
+		t.Fatal("the commit's comment on another content")
+	}
+	// The commit still has its own where it was, and not the live ones.
+	_, got = placed(head)
+	eq(t, *got[pinned.ID].CurrentLine, 5)
+	if _, ok := got[elem.ID]; ok {
+		t.Fatal("a live comment on the commit's other content")
+	}
+
+	// Their element and text are gone: outdated.
+	f.Write(path, strings.Replace(strings.Replace(src, "Figure 3 shows", "Figure 3 has", 1), "Figure 4 shows", "Figure 4 has", 1))
+	_, got = placed("")
+	if !got[elem.ID].Outdated || got[elem.ID].Element != nil || !got[quote.ID].Outdated || got[quote.ID].Text != nil {
+		t.Fatalf("gone: %+v %+v", got[elem.ID], got[quote.ID])
+	}
+	// And in the list of comments.
+	for _, c := range f.repo.AnnotateComments(f.state().Comments) {
+		if gone := c.ID == elem.ID || c.ID == quote.ID; c.Outdated != gone {
+			t.Fatalf("%s outdated: %v", c.ID, c.Outdated)
+		}
+	}
+
+	// Bigger than the preview serves: not read, as any file too big to read.
+	f.Write(path, src+strings.Repeat(" ", MaxRawSize+1-len(src)))
+	fc = must[*FileContent](t)(f.repo.SnapshotFile(path, ""))
+	if !fc.TooLarge || fc.Text != nil || fc.Hash != "" || fc.Size != MaxRawSize+1 {
+		t.Fatalf("too large: %+v", fc)
+	}
+	eq(t, f.repo.FileVersion(path), fmt.Sprintf("size:%d", MaxRawSize+1))
+	a, got := placed("")
+	eq(t, a.Hash, "")
+	for _, id := range []string{elem.ID, img.ID, picked.ID, quote.ID} {
+		if x := got[id]; !x.Outdated || x.Element != nil || x.Text != nil || x.CurrentLine != nil {
+			t.Fatalf("%s: %+v", id, x)
+		}
+	}
+	if got[whole.ID].Outdated {
+		t.Fatal("the file comment is outdated")
+	}
+
+	// Any other file is read up to MaxFileSize only.
+	f.Write("big.txt", strings.Repeat("x\n", MaxFileSize/2+1))
+	big := f.add(at("Big", "big.txt", "", lines(3, 3)))
+	fc = must[*FileContent](t)(f.repo.SnapshotFile("big.txt", ""))
+	eq(t, fc.Hash, "")
+	a = must[*Anchors](t)(f.repo.Anchors("big.txt", ""))
+	if a.Hash != "" || len(a.Comments) != 1 || !a.Comments[0].Outdated || a.Comments[0].ID != big.ID {
+		t.Fatalf("big.txt: %+v", a)
 	}
 }

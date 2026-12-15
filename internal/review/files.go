@@ -345,18 +345,18 @@ func (r *Repo) EmptyTrash(dryRun bool) (int, error) {
 }
 
 // FileVersion is what a working-tree file is now, for the page to tell that it changed on disk:
-// its blob id, its size when it is too large to read, "" when it can't be read (it is gone, or
-// not shown).
+// its blob id (FileContent.Hash), its size when it is too large to read (over readLimit), ""
+// when it can't be read (it is gone, or not shown).
 func (r *Repo) FileVersion(p string) string {
 	p, err := workspace.Clean(p)
 	if err != nil {
 		return ""
 	}
-	data, size, err := r.WS.ReadFileChecked(p, MaxFileSize, r.rule().Check)
+	data, size, err := r.WS.ReadFileChecked(p, readLimit(p), r.rule().Check)
 	switch {
 	case err != nil:
 		return ""
-	case data == nil && size > MaxFileSize:
+	case data == nil && size > readLimit(p):
 		return fmt.Sprintf("size:%d", size)
 	}
 	return blobID(data)

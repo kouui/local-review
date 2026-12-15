@@ -20,8 +20,19 @@ import (
 	"github.com/kouui/local-review/internal/workspace"
 )
 
-// MaxFileSize is the largest file the snapshot viewer loads; bigger ones are listed but not shown.
+// MaxFileSize is the largest file the snapshot viewer and the editor load; bigger ones are listed
+// but their text isn't shown. An HTML page is rendered up to MaxRawSize (see readLimit).
 const MaxFileSize = 2 << 20
+
+// readLimit is the largest file p whose content the Snapshot view reads: an HTML page up to
+// MaxRawSize, as the preview renders it, so that comments on its elements and text are placed in
+// it (its source is shown only up to MaxFileSize); any other file up to MaxFileSize.
+func readLimit(p string) int64 {
+	if anchor.IsHTML(p) {
+		return MaxRawSize
+	}
+	return MaxFileSize
+}
 
 // Tree is the file list of a snapshot: the working tree (Rev "") or a commit. The working tree's
 // also lists its directories with no file in them (Dirs), which file operations make and the
@@ -212,8 +223,9 @@ func (r *Repo) emptyDirs(files []string) ([]string, error) {
 }
 
 // FileContent is one file of a snapshot. Text is nil for a binary file and for one bigger than
-// MaxFileSize. Hash is the git blob id of the content ("" when it is too large to read), which
-// says whether comment anchors were worked out against this same content (see Anchors).
+// MaxFileSize (TooLarge). Hash is the git blob id of the content, which says whether comment
+// anchors were worked out against this same content (see Anchors): "" when it is too large to
+// read, which an HTML page is only over MaxRawSize (see readLimit).
 type FileContent struct {
 	Path     string  `json:"path"`
 	Rev      string  `json:"rev"`
@@ -262,7 +274,7 @@ func IsBinary(data []byte) bool {
 // reads go through the workspace, which refuses paths and symlinks that leave the worktree, and
 // by the rule of which paths are shown (see workspace/visible.go): a file git ignores only with
 // ignored files shown. Nothing in .git or secret-looking is read at any revision. Data is nil,
-// with the size, for a file bigger than MaxFileSize.
+// with the size, for a file bigger than readLimit(p).
 func (r *Repo) readAt(p, rev string) (data []byte, size int64, err error) {
 	if err := cleanPath(p); err != nil {
 		return nil, 0, err
@@ -271,13 +283,13 @@ func (r *Repo) readAt(p, rev string) (data []byte, size int64, err error) {
 		return nil, 0, err
 	}
 	if rev == "" {
-		data, size, err = r.WS.ReadFileChecked(p, MaxFileSize, r.rule().Check)
+		data, size, err = r.WS.ReadFileChecked(p, readLimit(p), r.rule().Check)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, 0, fmt.Errorf("no such file: %s", p)
 		}
 		return data, size, err
 	}
-	data, size, ok, err := r.Git.RevFile(rev, p, MaxFileSize)
+	data, size, ok, err := r.Git.RevFile(rev, p, readLimit(p))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -359,11 +371,11 @@ func (r *Repo) SnapshotFile(p, rev string) (*FileContent, error) {
 	return fileContent(p, rev, data, size), nil
 }
 
-// fileContent describes a file's content as read (data nil, with the size, when too large).
+// fileContent describes a file's content as read (data nil, with the size, when too large to read).
 func fileContent(p, rev string, data []byte, size int64) *FileContent {
 	out := &FileContent{Path: p, Rev: rev, Size: size}
 	switch {
-	case data == nil && size > MaxFileSize:
+	case size > MaxFileSize:
 		out.TooLarge = true
 	case IsBinary(data):
 		out.Binary = true
@@ -372,7 +384,7 @@ func fileContent(p, rev string, data []byte, size int64) *FileContent {
 		out.Text = &text
 		out.Editable = rev == "" && editableText(data)
 	}
-	if !out.TooLarge {
+	if data != nil || size == 0 {
 		out.Hash = blobID(data)
 	}
 	return out
@@ -422,7 +434,8 @@ func (r *Repo) Anchors(p, rev string) (*Anchors, error) {
 	if err != nil {
 		return nil, err
 	}
-	readable := !(data == nil && size > MaxFileSize)
+	limit := readLimit(p)
+	readable := !(data == nil && size > limit)
 	shown := &anchor.Content{} // a file too big to read is there, but no line or quote is found in it
 	if readable {
 		out.Hash = blobID(data)
@@ -450,13 +463,13 @@ func (r *Repo) Anchors(p, rev string) (*Anchors, error) {
 			ok := true
 			switch {
 			case pl.rev != Worktree:
-				d, sz, ok, err = r.Git.RevFile(pl.rev, p, MaxFileSize)
+				d, sz, ok, err = r.Git.RevFile(pl.rev, p, limit)
 			case pl.branch == "":
-				d, sz, err = r.WS.ReadFileLimit(p, MaxFileSize)
+				d, sz, err = r.WS.ReadFileLimit(p, limit)
 			default:
-				d, sz, ok, err = r.Git.RevFile(pl.branch, p, MaxFileSize)
+				d, sz, ok, err = r.Git.RevFile(pl.branch, p, limit)
 			}
-			f = file{d, ok && err == nil && sz <= MaxFileSize}
+			f = file{d, ok && err == nil && sz <= limit}
 			other[pl] = f
 		}
 		return f.ok && string(f.data) == string(data)

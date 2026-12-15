@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -442,5 +443,76 @@ func TestArchive(t *testing.T) {
 	}
 	if code, _ := e.get("/api/comments"); code != 200 {
 		t.Fatalf("comments after a malformed archive: %d", code)
+	}
+}
+
+// An HTML page bigger than the source viewer shows (here 5 MB of images inline) has a hash in
+// /api/file, though no text, and takes comments on its elements and text, which /api/anchors
+// places in it, with the same hash, in the working tree and at a commit; /api/version tells its
+// changes by the hash too. Bigger than the preview serves, it has neither, as any file too big.
+func TestCommentsOnABigPage(t *testing.T) {
+	e := start(t)
+	fx := &testutil.Repo{T: t, Dir: e.repo.Root()}
+	img := "data:image/png;base64," + strings.Repeat("iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB", (5<<20)/32)
+	src := "<!doctype html>\n<html>\n<body>\n<p>Before the image.</p>\n<img src=\"" + img + "\">\n<p>After the image.</p>\n</body>\n</html>\n"
+	fx.Write("big.html", src)
+	fx.Git("add", "big.html")
+	fx.Git("commit", "-qm", "big page")
+	head := fx.Git("rev-parse", "HEAD")
+	hash := fx.Git("hash-object", "big.html")
+	for _, rev := range []string{"worktree", head} {
+		code, el := e.post("/api/comments", `{"body": "after?", "target": {"path": "big.html", "rev": "`+rev+`"}, `+
+			`"selector": {"type": "html-element", "css": "body > p:nth-of-type(2)", "tag": "p", "text": "After the image.", "picked": true}}`)
+		if code != 200 || el["selector"].(map[string]any)["css"] != "body > p:nth-of-type(2)" {
+			t.Fatalf("%s: element: %d %v", rev, code, el)
+		}
+		code, quote := e.post("/api/comments", `{"body": "before?", "target": {"path": "big.html", "rev": "`+rev+`"}, `+
+			`"selector": {"type": "text-quote", "exact": "Before", "prefix": "", "suffix": " the image.", "rendered": true}}`)
+		if code != 200 || quote["selector"].(map[string]any)["exact"] != "Before" {
+			t.Fatalf("%s: quote: %d %v", rev, code, quote)
+		}
+		query := "path=big.html"
+		if rev != "worktree" {
+			query += "&rev=" + rev
+		}
+		_, f := e.get("/api/file?" + query)
+		if f["too_large"] != true || f["text"] != nil || f["hash"] != hash || f["editable"] != false {
+			t.Fatalf("%s: file: %v", rev, f)
+		}
+		_, a := e.get("/api/anchors?" + query)
+		if a["hash"] != hash {
+			t.Fatalf("%s: anchors hash %v", rev, a["hash"])
+		}
+		at := map[string]map[string]any{}
+		for _, x := range a["comments"].([]any) {
+			at[x.(map[string]any)["id"].(string)] = x.(map[string]any)
+		}
+		if x := at[el["id"].(string)]; x["outdated"] != false || x["current_line"] != 6.0 || x["element"].(map[string]any)["css"] != "body > p:nth-of-type(2)" {
+			t.Fatalf("%s: element at %v", rev, x)
+		}
+		if x := at[quote["id"].(string)]; x["outdated"] != false || x["current_line"] != 4.0 || x["text"].(map[string]any)["exact"] != "Before" {
+			t.Fatalf("%s: quote at %v", rev, x)
+		}
+	}
+	if _, v := e.get("/api/version?path=big.html"); v["file"] != hash {
+		t.Fatalf("version %v", v["file"])
+	}
+
+	fx.Write("big.html", src+strings.Repeat("\n", review.MaxRawSize+1-len(src)))
+	_, f := e.get("/api/file?path=big.html")
+	if f["too_large"] != true || f["text"] != nil || f["hash"] != "" {
+		t.Fatalf("over MaxRawSize: %v", f)
+	}
+	if _, v := e.get("/api/version?path=big.html"); v["file"] != fmt.Sprintf("size:%d", review.MaxRawSize+1) {
+		t.Fatalf("version %v", v["file"])
+	}
+	_, a := e.get("/api/anchors?path=big.html")
+	if a["hash"] != "" || len(a["comments"].([]any)) != 2 {
+		t.Fatalf("anchors over MaxRawSize: %.300v", a)
+	}
+	for _, x := range a["comments"].([]any) {
+		if x := x.(map[string]any); x["outdated"] != true || x["element"] != nil || x["text"] != nil {
+			t.Fatalf("over MaxRawSize: %v", x)
+		}
 	}
 }
